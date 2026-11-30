@@ -2,6 +2,7 @@
 local M = { config = {
     cli = nil, -- Optional per-machine absolute path; nil searches common Homebrew locations.
     step = 5, timeout = 8, reconnectDelay = 3,
+    bootDelay = 5, restoreAttempts = 3, -- first start after a boot; DDC may not answer yet
 } }
 
 local queue, hotkeys, keyTap, watchdog, active = {}, {}, nil, nil, nil
@@ -11,6 +12,8 @@ local alertID
 local panel, panelTimer
 local ddc = {} -- uuid -> { value, written, target, max, pending }
 local settingsKey = "display-brightness.saved-v1"
+local bootKey = "display-brightness.boot-v1"
+local bootTimer
 local saved = {}
 local notify
 
@@ -93,6 +96,18 @@ notify = function(message, uuid)
     end
 end
 local processQueue
+
+local function scheduleRestore(uuid, entry, delay, attempt)
+    local revision, epoch = revisions[uuid] or 0, generation
+    if restoreTimers[uuid] then restoreTimers[uuid]:stop() end
+    restoreTimers[uuid] = hs.timer.doAfter(delay, function()
+        restoreTimers[uuid] = nil
+        if epoch ~= generation or not connected[uuid] or (revisions[uuid] or 0) ~= revision then return end
+        queue[#queue + 1] = { uuid = uuid, restore = { mode = entry.mode, value = entry.value },
+            revision = revision, attempt = attempt or 1 }
+        processQueue()
+    end)
+end
 
 local function run(args, callback, epoch, uuid)
     local job = {}
@@ -207,6 +222,10 @@ processQueue = function()
             if ddc[item.uuid] ~= state then processQueue(); return end
             if not value then
                 ddc[item.uuid] = nil
+                if item.restore and item.attempt < M.config.restoreAttempts then
+                    scheduleRestore(item.uuid, item.restore, M.config.reconnectDelay, item.attempt + 1)
+                    processQueue(); return
+                end
                 notify(name .. " ⚠ DDC read failed", item.uuid)
                 processQueue(); return
             end
@@ -291,16 +310,31 @@ local function screenChanged()
     for uuid in pairs(current) do
         local entry = saved[uuid]
         if not connected[uuid] and validSaved(entry) then
-            local revision, epoch = revisions[uuid] or 0, generation
-            restoreTimers[uuid] = hs.timer.doAfter(M.config.reconnectDelay, function()
-                restoreTimers[uuid] = nil
-                if epoch ~= generation or not connected[uuid] or (revisions[uuid] or 0) ~= revision then return end
-                queue[#queue + 1] = { uuid = uuid, restore = { mode = entry.mode, value = entry.value }, revision = revision }
-                processQueue()
-            end)
+            scheduleRestore(uuid, entry, M.config.reconnectDelay)
         end
     end
     connected = current
+end
+
+local function bootTime()
+    local output = hs.execute("/usr/sbin/sysctl -n kern.boottime")
+    return output and tonumber(output:match("sec%s*=%s*(%d+)"))
+end
+
+-- A reload leaves connected displays alone, but at boot the displays are already
+-- connected when Hammerspoon starts, so no reconnect ever triggers a restore.
+local function restoreAfterBoot()
+    local boot = bootTime()
+    if not boot or hs.settings.get(bootKey) == boot then return end
+    for uuid in pairs(connected) do
+        if validSaved(saved[uuid]) then scheduleRestore(uuid, saved[uuid], M.config.bootDelay) end
+    end
+    -- Mark the boot handled only once the restores have fired, so a reload inside the
+    -- delay does not lose them.
+    bootTimer = hs.timer.doAfter(M.config.bootDelay, function()
+        bootTimer = nil
+        pcall(hs.settings.set, bootKey, boot)
+    end)
 end
 
 function M.start()
@@ -309,6 +343,7 @@ function M.start()
     saved = type(stored) == "table" and stored or {}
     connected = screenSet()
     screenWatcher = hs.screen.watcher.new(screenChanged):start()
+    restoreAfterBoot()
     if not findCLI() then notify("⚠ m1ddc not found; DDC unavailable") end
     local types = hs.eventtap.event.types
     local keys = { [hs.keycodes.map.f1] = -1, [hs.keycodes.map.f2] = 1,
@@ -346,6 +381,7 @@ function M.stop()
     if keyTap then keyTap:stop(); keyTap = nil end
     if watchdog then watchdog:stop(); watchdog = nil end
     if screenWatcher then screenWatcher:stop(); screenWatcher = nil end
+    if bootTimer then bootTimer:stop(); bootTimer = nil end
     for _, timer in pairs(restoreTimers) do timer:stop() end
     restoreTimers, connected, revisions = {}, {}, {}
     if panelTimer then panelTimer:stop(); panelTimer = nil end

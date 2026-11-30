@@ -61,7 +61,7 @@ See [`init.local.example.lua`](init.local.example.lua) for more configuration ex
 
 Brightness changes in 5-point steps. Native displays use macOS APIs; external displays use `m1ddc`, with commands serialized and the target selected at keypress time. The module checks the Apple Silicon and Intel Homebrew paths for `m1ddc`; override `modules.displayBrightness.config.cli` if it lives elsewhere. It never installs the tool.
 
-Successfully verified values are stored per display UUID in Hammerspoon settings. On reconnect, restoration waits three seconds and yields to a manual adjustment. Existing displays are not changed on reload; restoration requires the same UUID and working native or DDC read/write support.
+Successfully verified values are stored per display UUID in Hammerspoon settings. On reconnect, restoration waits three seconds and yields to a manual adjustment. Existing displays are not changed on reload, but the first start after a boot restores every connected display after five seconds, retrying a failed DDC read up to three times. Restoration requires the same UUID and working native or DDC read/write support.
 
 ### Explore shortcut usage
 
