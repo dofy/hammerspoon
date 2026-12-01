@@ -61,10 +61,10 @@ local function windowFrame()
 end
 
 -- Each line has its own canvas and expiry, so old lines can move and fade independently.
+local dropRow
 local function clearRows()
     if animationTimer then animationTimer:stop(); animationTimer = nil end
-    for _, row in ipairs(rows) do row.canvas:delete() end
-    rows, currentTextRow, lastRepeatRow, modifierRow = {}, nil, nil, nil
+    while #rows > 0 do dropRow(#rows) end
     modifiersSuppressed = false
 end
 
@@ -96,111 +96,207 @@ local function resolveFont(preferred)
     return ".AppleSystemUIFont"
 end
 
-local function layoutRows()
+-- Fixed proportions of the overlay. Sizes marked "x fontSize" scale with the text;
+-- the rest are points. Badge entries are fractions of the badge edge.
+local LAYOUT = {
+    rowHeight = 1.8, -- x fontSize
+    rowGap = 6,
+    textHeight = 1.3, -- x fontSize
+    padding = 24, -- horizontal padding around the text, both sides together
+    textInset = 6,
+    minWidth = 42,
+    cornerRadius = 7,
+    mouse = { w = 0.75, h = 1.12, strokeWidth = 1.5 }, -- x fontSize, except strokeWidth
+    badge = {
+        overhang = 0.45, -- how far a badge reaches left of its symbol
+        spacing = 0.75, -- room before a badged symbol that follows another
+        baseline = 1.0, -- x fontSize below the text frame top
+        rise = 0.6, -- part of the badge above the baseline
+        strokeWidth = 0.12, minStrokeWidth = 1.5,
+        radius = 0.25,
+        textSize = 0.8, textHeight = 1.2, textNudge = 0.02,
+    },
+}
+
+local function newOverlayCanvas(frame)
+    local c = hs.canvas.new(frame)
+    c:level(hs.canvas.windowLevels.overlay)
+    c:behavior({ "canJoinAllSpaces", "fullScreenAuxiliary", "stationary", "ignoresCycle" })
+    c:clickActivating(false)
+    return c
+end
+
+-- Removes rows[index] and forgets every reference to it.
+function dropRow(index)
+    local row = table.remove(rows, index)
+    if currentTextRow == row then currentTextRow = nil end
+    if lastRepeatRow == row then lastRepeatRow = nil end
+    if modifierRow == row then modifierRow = nil end
+    row.canvas:delete()
+end
+
+-- Fade progress: 0 until linger has passed, 1 once fully faded, beyond 1 after.
+-- Persistent rows (held modifiers) never fade.
+local function fadeProgress(row, now)
     local cfg = M.config
+    local elapsed = now - row.fadeFrom
+    if row.persistent or elapsed <= cfg.linger then return 0 end
+    return (elapsed - cfg.linger) / math.max(cfg.fadeDuration, 0.001)
+end
+
+local function badgeSize()
+    return M.config.fontSize * M.config.sideBadgeScale
+end
+
+-- The area rows may occupy: the target window clipped to its screen's visible frame.
+local function overlayBounds()
     local bounds, screen = windowFrame()
     if not screen then return end
     local visible = screen:frame()
     local left, top = math.max(bounds.x, visible.x), math.max(bounds.y, visible.y)
     local right, bottom = math.min(bounds.x + bounds.w, visible.x + visible.w), math.min(bounds.y + bounds.h, visible.y + visible.h)
     if right <= left or bottom <= top then left, top, right, bottom = visible.x, visible.y, visible.x + visible.w, visible.y + visible.h end
-    local h = math.min(cfg.fontSize * 1.8, bottom - top)
-    local stride, margin = h + 6, math.max(0, cfg.margin)
-    for i, row in ipairs(rows) do
-        local rawText = row.text
-        local text = rawText and displayText(row, rawText)
-        local size = not row.mouseButton and hs.drawing.getTextDrawingSize(text, { font = activeFont, size = cfg.fontSize })
-        local maxWidth = math.max(1, right - left - 24)
-        while size and size.w > maxWidth and utf8.len(rawText) and utf8.len(rawText) > 1 do
-            rawText = rawText:sub(utf8.offset(rawText, 2))
-            text = displayText(row, rawText)
-            size = hs.drawing.getTextDrawingSize(text, { font = activeFont, size = cfg.fontSize })
+    return left, top, right, bottom
+end
+
+-- Rows with modifiers lay each symbol out separately, leaving room for side
+-- badges and a gap before the key. Returns the segments and their total width.
+local function segmentRow(row, text)
+    local cfg = M.config
+    local style = { font = activeFont, size = cfg.fontSize }
+    local b = badgeSize()
+    local markAt = {}
+    for _, m in ipairs(row.marks) do markAt[m.at] = m.mark end
+    local segments = {}
+    local cursor, pos = 0, 0
+    for _, code in utf8.codes(text:sub(1, row.marks.len)) do
+        local char = utf8.char(code)
+        local mark = markAt[pos]
+        if mark then cursor = cursor + (pos == 0 and b * LAYOUT.badge.overhang or b * LAYOUT.badge.spacing)
+        elseif pos > 0 then cursor = cursor + cfg.fontSize * cfg.modifierSpacing end
+        segments[#segments + 1] = { text = char, x = cursor, mark = mark }
+        cursor = cursor + hs.drawing.getTextDrawingSize(char, style).w
+        pos = pos + #char
+    end
+    local rest = text:sub(row.marks.len + 1)
+    if rest ~= "" then
+        cursor = cursor + cfg.fontSize * cfg.modifierGap
+        segments[#segments + 1] = { text = rest, x = cursor }
+        cursor = cursor + hs.drawing.getTextDrawingSize(rest, style).w
+    end
+    return segments, cursor
+end
+
+-- Returns the text to draw, its width (nil for mouse rows) and, for modifier rows,
+-- its segments. Text that is too wide loses characters from the front.
+local function measureRow(row, maxWidth)
+    if row.mouseButton then return end
+    local style = { font = activeFont, size = M.config.fontSize }
+    local rawText = row.text
+    local text = displayText(row, rawText)
+    local width = hs.drawing.getTextDrawingSize(text, style).w
+    while width > maxWidth and utf8.len(rawText) and utf8.len(rawText) > 1 do
+        rawText = rawText:sub(utf8.offset(rawText, 2))
+        text = displayText(row, rawText)
+        width = hs.drawing.getTextDrawingSize(text, style).w
+    end
+    local segments
+    if row.marks and row.marks.len and rawText == row.text then segments, width = segmentRow(row, text) end
+    return text, width, segments
+end
+
+-- Gives the row its slot; animateRows eases row.y there from where it is now.
+-- row.y is the slot position without the fade-out float.
+local function placeRow(row, frame)
+    local cfg = M.config
+    local now = hs.timer.secondsSinceEpoch()
+    -- A fading row pushed aside would vanish mid-move, reading as hidden behind
+    -- the new row; rewind its fade so it outlives the move.
+    if row.y and not row.persistent and frame.y ~= row.targetY then
+        local latest = cfg.linger + math.max(0, math.max(0, cfg.fadeDuration) - cfg.moveDuration)
+        if now - row.fadeFrom > latest then
+            row.fadeFrom = now - latest
+            local progress = fadeProgress(row, now)
+            row.floatOffset = cfg.floatDistance * progress * progress
         end
-        -- Rows with modifiers lay each symbol out separately, leaving room for side
-        -- badges and a gap before the key.
-        local segments
-        if size and row.marks and row.marks.len and rawText == row.text then
-            local style = { font = activeFont, size = cfg.fontSize }
-            local b = cfg.fontSize * (cfg.sideBadgeScale or 0.46)
-            local markAt = {}
-            for _, m in ipairs(row.marks) do markAt[m.at] = m.mark end
-            segments = {}
-            local cursor, pos = 0, 0
-            for _, code in utf8.codes(text:sub(1, row.marks.len)) do
-                local char = utf8.char(code)
-                local mark = markAt[pos]
-                if mark then cursor = cursor + (pos == 0 and b * 0.45 or b * 0.75)
-                elseif pos > 0 then cursor = cursor + cfg.fontSize * (cfg.modifierSpacing or 0) end
-                segments[#segments + 1] = { text = char, x = cursor, mark = mark }
-                cursor = cursor + hs.drawing.getTextDrawingSize(char, style).w
-                pos = pos + #char
-            end
-            local rest = text:sub(row.marks.len + 1)
-            if rest ~= "" then
-                cursor = cursor + cfg.fontSize * (cfg.modifierGap or 0)
-                segments[#segments + 1] = { text = rest, x = cursor }
-                cursor = cursor + hs.drawing.getTextDrawingSize(rest, style).w
-            end
-            size = { w = cursor, h = size.h }
+    end
+    row.fromY = row.y or frame.y
+    row.y, row.targetY, row.moveStarted = row.fromY, frame.y, now
+    row.x, row.w, row.h = frame.x, frame.w, frame.h
+    row.canvas:frame({ x = row.x, y = row.y - row.floatOffset, w = row.w, h = row.h })
+end
+
+local function drawMouse(elements, button, w, h)
+    local cfg = M.config
+    local mw, mh = cfg.fontSize * LAYOUT.mouse.w, cfg.fontSize * LAYOUT.mouse.h
+    local mx, my = (w - mw) / 2, (h - mh) / 2
+    local outline, radii = { x = mx, y = my, w = mw, h = mh }, { xRadius = mw / 2, yRadius = mw / 2 }
+    if button == "left" or button == "right" or button == "middle" then
+        elements[#elements + 1] = { type = "rectangle", action = "clip", roundedRectRadii = radii, frame = outline }
+        elements[#elements + 1] = { type = "rectangle", action = "fill", fillColor = cfg.colors.text,
+            frame = { x = button == "right" and mx + mw / 2 or mx, y = my,
+                w = button == "middle" and mw or mw / 2, h = mh } }
+        elements[#elements + 1] = { type = "resetClip" }
+    end
+    elements[#elements + 1] = { type = "rectangle", action = "stroke", strokeColor = cfg.colors.text, strokeWidth = LAYOUT.mouse.strokeWidth, roundedRectRadii = radii, frame = outline }
+end
+
+-- Side badges: an inverted rounded square on the lower-left corner of each marked symbol.
+local function drawSegments(elements, segments, w, textWidth, textY)
+    local cfg = M.config
+    local startX = (w - textWidth) / 2
+    local B = LAYOUT.badge
+    local b = badgeSize()
+    local badgeColor = {}
+    for k, v in pairs(cfg.colors.background) do badgeColor[k] = v end
+    badgeColor.alpha = 1
+    for _, seg in ipairs(segments) do
+        elements[#elements + 1] = { type = "text", text = seg.text, textColor = cfg.colors.text, textFont = activeFont,
+            textSize = cfg.fontSize, frame = { x = startX + seg.x, y = textY, w = w, h = cfg.fontSize * LAYOUT.textHeight } }
+    end
+    for _, seg in ipairs(segments) do
+        if seg.mark then
+            local bx = startX + seg.x - b * B.overhang
+            local by = textY + cfg.fontSize * B.baseline - b * B.rise
+            elements[#elements + 1] = { type = "rectangle", action = "strokeAndFill", fillColor = cfg.colors.text,
+                strokeColor = badgeColor, strokeWidth = math.max(B.minStrokeWidth, b * B.strokeWidth), roundedRectRadii = { xRadius = b * B.radius, yRadius = b * B.radius }, frame = { x = bx, y = by, w = b, h = b } }
+            elements[#elements + 1] = { type = "text", text = seg.mark, textColor = badgeColor, textFont = activeFont,
+                textSize = b * B.textSize, textAlignment = "center", frame = { x = bx, y = by + b * B.textNudge, w = b, h = b * B.textHeight } }
         end
-        local w = math.min(math.max((size and size.w or cfg.fontSize) + 24, 42), right - left)
-        local x = cfg.position:find("Right") and right - w - margin or left + margin
-        local baseY = cfg.position:find("top") and top + margin + (i - 1) * stride or bottom - h - margin - (#rows - i) * stride
-        if cfg.position == "center" then x, baseY = left + (right - left - w) / 2, top + (bottom - top - h) / 2 - (#rows - i) * stride end
-        x, baseY = math.max(left, math.min(x, right - w)), math.max(top, math.min(baseY, bottom - h))
-        local oldFrame = row.canvas:frame()
-        row.fromY = row.placed and oldFrame.y + (row.floatOffset or 0) or baseY
-        -- A fading row pushed aside would vanish mid-move, reading as hidden behind
-        -- the new row; rewind its fade so it outlives the move.
-        if row.placed and row ~= modifierRow and row.targetY and baseY ~= row.targetY then
-            local now = hs.timer.secondsSinceEpoch()
-            local latest = cfg.linger + math.max(0, math.max(0, cfg.fadeDuration) - cfg.moveDuration)
-            if now - row.updatedAt > latest then row.updatedAt = now - latest end
-        end
-        row.targetY, row.moveStarted, row.placed = baseY, hs.timer.secondsSinceEpoch(), true
-        row.canvas:frame({ x = x, y = row.fromY - (row.floatOffset or 0), w = w, h = h })
-        local elements = { { type = "rectangle", action = "fill", roundedRectRadii = { xRadius = 7, yRadius = 7 }, fillColor = cfg.colors.background } }
-        if row.mouseButton then
-            local mw, mh = cfg.fontSize * 0.75, cfg.fontSize * 1.12
-            local mx, my = (w - mw) / 2, (h - mh) / 2
-            local outline, radii = { x = mx, y = my, w = mw, h = mh }, { xRadius = mw / 2, yRadius = mw / 2 }
-            if row.mouseButton == "left" or row.mouseButton == "right" or row.mouseButton == "middle" then
-                elements[#elements + 1] = { type = "rectangle", action = "clip", roundedRectRadii = radii, frame = outline }
-                elements[#elements + 1] = { type = "rectangle", action = "fill", fillColor = cfg.colors.text,
-                    frame = { x = row.mouseButton == "right" and mx + mw / 2 or mx, y = my,
-                        w = row.mouseButton == "middle" and mw or mw / 2, h = mh } }
-                elements[#elements + 1] = { type = "resetClip" }
-            end
-            elements[#elements + 1] = { type = "rectangle", action = "stroke", strokeColor = cfg.colors.text, strokeWidth = 1.5, roundedRectRadii = radii, frame = outline }
+    end
+end
+
+local function renderRow(row, w, h, text, width, segments)
+    local cfg = M.config
+    local elements = { { type = "rectangle", action = "fill", roundedRectRadii = { xRadius = LAYOUT.cornerRadius, yRadius = LAYOUT.cornerRadius }, fillColor = cfg.colors.background } }
+    if row.mouseButton then
+        drawMouse(elements, row.mouseButton, w, h)
+    else
+        local textY = (h - cfg.fontSize * LAYOUT.textHeight) / 2
+        if segments then drawSegments(elements, segments, w, width, textY)
         else
-            local textY = (h - cfg.fontSize * 1.3) / 2
-            if not segments then
-                elements[#elements + 1] = { type = "text", text = text, textColor = cfg.colors.text, textFont = activeFont, textSize = cfg.fontSize,
-                    textAlignment = "center", frame = { x = 6, y = textY, w = w - 12, h = cfg.fontSize * 1.3 } }
-            else
-                -- Side badges: an inverted rounded square on the lower-left corner of each marked symbol.
-                local startX = (w - size.w) / 2
-                local b = cfg.fontSize * (cfg.sideBadgeScale or 0.46)
-                local badgeColor = {}
-                for k, v in pairs(cfg.colors.background) do badgeColor[k] = v end
-                badgeColor.alpha = 1
-                for _, seg in ipairs(segments) do
-                    elements[#elements + 1] = { type = "text", text = seg.text, textColor = cfg.colors.text, textFont = activeFont,
-                        textSize = cfg.fontSize, frame = { x = startX + seg.x, y = textY, w = w, h = cfg.fontSize * 1.3 } }
-                end
-                for _, seg in ipairs(segments) do
-                    if seg.mark then
-                        local bx = startX + seg.x - b * 0.45
-                        local by = textY + cfg.fontSize * 1.0 - b * 0.6
-                        elements[#elements + 1] = { type = "rectangle", action = "strokeAndFill", fillColor = cfg.colors.text,
-                            strokeColor = badgeColor, strokeWidth = math.max(1.5, b * 0.12), roundedRectRadii = { xRadius = b * 0.25, yRadius = b * 0.25 }, frame = { x = bx, y = by, w = b, h = b } }
-                        elements[#elements + 1] = { type = "text", text = seg.mark, textColor = badgeColor, textFont = activeFont,
-                            textSize = b * 0.8, textAlignment = "center", frame = { x = bx, y = by + b * 0.02, w = b, h = b * 1.2 } }
-                    end
-                end
-            end
+            elements[#elements + 1] = { type = "text", text = text, textColor = cfg.colors.text, textFont = activeFont, textSize = cfg.fontSize,
+                textAlignment = "center", frame = { x = LAYOUT.textInset, y = textY, w = w - 2 * LAYOUT.textInset, h = cfg.fontSize * LAYOUT.textHeight } }
         end
-        row.canvas:replaceElements(elements):show()
+    end
+    row.canvas:replaceElements(elements):show()
+end
+
+local function layoutRows()
+    local cfg = M.config
+    local left, top, right, bottom = overlayBounds()
+    if not left then return end
+    local h = math.min(cfg.fontSize * LAYOUT.rowHeight, bottom - top)
+    local stride, margin = h + LAYOUT.rowGap, math.max(0, cfg.margin)
+    for i, row in ipairs(rows) do
+        local text, width, segments = measureRow(row, math.max(1, right - left - LAYOUT.padding))
+        local w = math.min(math.max((width or cfg.fontSize) + LAYOUT.padding, LAYOUT.minWidth), right - left)
+        local x = cfg.position:find("Right") and right - w - margin or left + margin
+        local y = cfg.position:find("top") and top + margin + (i - 1) * stride or bottom - h - margin - (#rows - i) * stride
+        if cfg.position == "center" then x, y = left + (right - left - w) / 2, top + (bottom - top - h) / 2 - (#rows - i) * stride end
+        x, y = math.max(left, math.min(x, right - w)), math.max(top, math.min(y, bottom - h))
+        placeRow(row, { x = x, y = y, w = w, h = h })
+        renderRow(row, w, h, text, width, segments)
     end
 end
 
@@ -208,26 +304,16 @@ local function animateRows()
     local now, cfg = hs.timer.secondsSinceEpoch(), M.config
     for i = #rows, 1, -1 do
         local row = rows[i]
-        local elapsed = now - row.updatedAt
-        local fade = math.max(0, cfg.fadeDuration)
-        if row ~= modifierRow and elapsed >= cfg.linger + fade then
-            if currentTextRow == row then currentTextRow = nil end
-            if lastRepeatRow == row then lastRepeatRow = nil end
-            row.canvas:delete(); table.remove(rows, i)
-        else
-            local opacity = (row == modifierRow or elapsed <= cfg.linger) and 1 or 1 - (elapsed - cfg.linger) / math.max(fade, 0.001)
-            row.canvas:alpha(math.max(0, math.min(1, opacity)))
+        local progress = fadeProgress(row, now)
+        if progress >= 1 then
+            dropRow(i)
+        elseif row.y then -- unplaced while no screen was available
+            row.canvas:alpha(1 - progress)
             local t = math.min(1, (now - row.moveStarted) / math.max(cfg.moveDuration, 0.001))
-            local f = row.canvas:frame()
-            f.y = row.fromY + (row.targetY - row.fromY) * (1 - (1 - t) * (1 - t))
+            row.y = row.fromY + (row.targetY - row.fromY) * (1 - (1 - t) * (1 - t))
             -- Fading rows drift upward, accelerating as they go.
-            row.floatOffset = 0
-            if row ~= modifierRow and elapsed > cfg.linger then
-                local p = math.min(1, (elapsed - cfg.linger) / math.max(fade, 0.001))
-                row.floatOffset = (cfg.floatDistance or 0) * p * p
-            end
-            f.y = f.y - row.floatOffset
-            row.canvas:frame(f)
+            row.floatOffset = cfg.floatDistance * progress * progress
+            row.canvas:frame({ x = row.x, y = row.y - row.floatOffset, w = row.w, h = row.h })
         end
     end
     if #rows == 0 and animationTimer then animationTimer:stop(); animationTimer = nil end
@@ -236,24 +322,15 @@ end
 local function show(text, mouseButton, row, kind, repeatCount, marks)
     if not active then return end
     if not row then
-        local c = hs.canvas.new({ x = 0, y = 0, w = 1, h = 1 })
-        c:level(hs.canvas.windowLevels.overlay)
-        c:behavior({ "canJoinAllSpaces", "fullScreenAuxiliary", "stationary", "ignoresCycle" })
-        c:clickActivating(false)
-        row = { canvas = c }
+        row = { canvas = newOverlayCanvas({ x = 0, y = 0, w = 1, h = 1 }), floatOffset = 0, persistent = kind == "modifiers" }
         rows[#rows + 1] = row
         -- The held-modifier indicator gets a separate slot from the history.
         local limit = math.max(1, M.config.maxRows) + ((modifierRow or kind == "modifiers") and 1 or 0)
-        while #rows > limit do
-            local index = rows[1] == modifierRow and 2 or 1
-            local old = table.remove(rows, index)
-            if currentTextRow == old then currentTextRow = nil end
-            if lastRepeatRow == old then lastRepeatRow = nil end
-            old.canvas:delete()
-        end
+        while #rows > limit do dropRow(rows[1] == modifierRow and 2 or 1) end
     end
-    row.text, row.mouseButton, row.kind, row.repeatCount, row.updatedAt = text, mouseButton, kind, repeatCount, hs.timer.secondsSinceEpoch()
-    row.marks = marks
+    row.text, row.mouseButton, row.kind, row.repeatCount, row.marks = text, mouseButton, kind, repeatCount, marks
+    row.updatedAt = hs.timer.secondsSinceEpoch()
+    row.fadeFrom = row.updatedAt
     row.canvas:alpha(1)
     layoutRows()
     if not animationTimer then animationTimer = hs.timer.doEvery(1 / 30, animateRows) end
@@ -293,7 +370,7 @@ local modifierOrder = {
 -- Returns the symbols plus a list of corner badges, each anchored at a byte offset
 -- into the label, so the side letter is drawn on the symbol instead of beside it.
 local function modifierLabel(flags, raw, skipShift)
-    local mode, names = M.config.modifierSides, M.config.sideMarks or {}
+    local mode, names = M.config.modifierSides, M.config.sideMarks
     local label, marks = "", {}
     local function add(symbol, mark)
         if mark and mark ~= "" then marks[#marks + 1] = { at = #label, mark = mark } end
@@ -396,11 +473,7 @@ end
 local function removeModifierRow()
     if not modifierRow then return end
     for i, row in ipairs(rows) do
-        if row == modifierRow then
-            row.canvas:delete()
-            table.remove(rows, i)
-            break
-        end
+        if row == modifierRow then dropRow(i); break end
     end
     modifierRow = nil
     if #rows > 0 then layoutRows()
@@ -440,12 +513,7 @@ local function showToggleStatus()
     local frame = { x = bounds.x + (bounds.w - w) / 2, y = bounds.y + (bounds.h - h) / 2, w = w, h = h }
     if statusTimer then statusTimer:stop(); statusTimer = nil end
     if statusFadeTimer then statusFadeTimer:stop(); statusFadeTimer = nil end
-    if not statusCanvas then
-        statusCanvas = hs.canvas.new(frame)
-        statusCanvas:level(hs.canvas.windowLevels.overlay)
-        statusCanvas:behavior({ "canJoinAllSpaces", "fullScreenAuxiliary", "stationary", "ignoresCycle" })
-        statusCanvas:clickActivating(false)
-    end
+    statusCanvas = statusCanvas or newOverlayCanvas(frame)
     statusCanvas:hide()
     statusCanvas:alpha(1)
     statusCanvas:frame(frame)
