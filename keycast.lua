@@ -11,6 +11,8 @@ M.config = {
     modifierSides = "off", -- off | right | both: mark which side a modifier came from
     sideMarks = { left = "L", right = "R" },
     sideBadgeScale = 0.46, -- side badge edge as a fraction of fontSize
+    modifierSpacing = 0.08, -- space between unbadged modifier symbols, as a fraction of fontSize
+    modifierGap = 0.12, -- space between the modifiers and the key, as a fraction of fontSize
     sequenceDelay = 0.5, -- inactivity before starting a new text line
     linger = 2.0, -- seconds before fading
     fadeDuration = 0.2,
@@ -113,7 +115,8 @@ local function layoutRows()
             text = displayText(row, rawText)
             size = hs.drawing.getTextDrawingSize(text, { font = activeFont, size = cfg.fontSize })
         end
-        -- Badged rows lay each modifier out separately, leaving room for the badges.
+        -- Rows with modifiers lay each symbol out separately, leaving room for side
+        -- badges and a gap before the key.
         local segments
         if size and row.marks and row.marks.len and rawText == row.text then
             local style = { font = activeFont, size = cfg.fontSize }
@@ -125,13 +128,15 @@ local function layoutRows()
             for _, code in utf8.codes(text:sub(1, row.marks.len)) do
                 local char = utf8.char(code)
                 local mark = markAt[pos]
-                if mark then cursor = cursor + (pos == 0 and b * 0.45 or b * 0.75) end
+                if mark then cursor = cursor + (pos == 0 and b * 0.45 or b * 0.75)
+                elseif pos > 0 then cursor = cursor + cfg.fontSize * (cfg.modifierSpacing or 0) end
                 segments[#segments + 1] = { text = char, x = cursor, mark = mark }
                 cursor = cursor + hs.drawing.getTextDrawingSize(char, style).w
                 pos = pos + #char
             end
             local rest = text:sub(row.marks.len + 1)
             if rest ~= "" then
+                cursor = cursor + cfg.fontSize * (cfg.modifierGap or 0)
                 segments[#segments + 1] = { text = rest, x = cursor }
                 cursor = cursor + hs.drawing.getTextDrawingSize(rest, style).w
             end
@@ -291,7 +296,7 @@ local function modifierLabel(flags, raw, skipShift)
             end
         end
     end
-    if #marks > 0 then marks.len = #label end
+    if label ~= "" then marks.len = #label end
     return label, marks
 end
 local function marksKey(marks)
