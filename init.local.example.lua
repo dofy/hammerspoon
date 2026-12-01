@@ -42,6 +42,7 @@ local modules = ...
 -- modules.keycast.config.sequenceDelay = 0.5 -- text sequence gap in seconds
 -- modules.keycast.config.linger = 2.0 -- time each line remains visible
 -- modules.keycast.config.fadeDuration = 0.2
+-- modules.keycast.config.floatDistance = 24 -- points a row drifts upward while fading; 0 disables
 -- modules.keycast.config.moveDuration = 0.15
 -- modules.keycast.config.maxRows = 6
 -- modules.keycast.config.repeatMode = "badge" -- normal: every press; badge: superscript repeat count

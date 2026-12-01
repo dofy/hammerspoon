@@ -16,6 +16,7 @@ M.config = {
     sequenceDelay = 0.5, -- inactivity before starting a new text line
     linger = 2.0, -- seconds before fading
     fadeDuration = 0.2,
+    floatDistance = 24, -- points a row drifts upward while fading out; 0 disables
     moveDuration = 0.15,
     maxRows = 6,
     repeatMode = "normal", -- normal | badge
@@ -148,9 +149,16 @@ local function layoutRows()
         if cfg.position == "center" then x, baseY = left + (right - left - w) / 2, top + (bottom - top - h) / 2 - (#rows - i) * stride end
         x, baseY = math.max(left, math.min(x, right - w)), math.max(top, math.min(baseY, bottom - h))
         local oldFrame = row.canvas:frame()
-        row.fromY = row.placed and oldFrame.y or baseY
+        row.fromY = row.placed and oldFrame.y + (row.floatOffset or 0) or baseY
+        -- A fading row pushed aside would vanish mid-move, reading as hidden behind
+        -- the new row; rewind its fade so it outlives the move.
+        if row.placed and row ~= modifierRow and row.targetY and baseY ~= row.targetY then
+            local now = hs.timer.secondsSinceEpoch()
+            local latest = cfg.linger + math.max(0, math.max(0, cfg.fadeDuration) - cfg.moveDuration)
+            if now - row.updatedAt > latest then row.updatedAt = now - latest end
+        end
         row.targetY, row.moveStarted, row.placed = baseY, hs.timer.secondsSinceEpoch(), true
-        row.canvas:frame({ x = x, y = row.fromY, w = w, h = h })
+        row.canvas:frame({ x = x, y = row.fromY - (row.floatOffset or 0), w = w, h = h })
         local elements = { { type = "rectangle", action = "fill", roundedRectRadii = { xRadius = 7, yRadius = 7 }, fillColor = cfg.colors.background } }
         if row.mouseButton then
             local mw, mh = cfg.fontSize * 0.75, cfg.fontSize * 1.12
@@ -212,6 +220,13 @@ local function animateRows()
             local t = math.min(1, (now - row.moveStarted) / math.max(cfg.moveDuration, 0.001))
             local f = row.canvas:frame()
             f.y = row.fromY + (row.targetY - row.fromY) * (1 - (1 - t) * (1 - t))
+            -- Fading rows drift upward, accelerating as they go.
+            row.floatOffset = 0
+            if row ~= modifierRow and elapsed > cfg.linger then
+                local p = math.min(1, (elapsed - cfg.linger) / math.max(fade, 0.001))
+                row.floatOffset = (cfg.floatDistance or 0) * p * p
+            end
+            f.y = f.y - row.floatOffset
             row.canvas:frame(f)
         end
     end
