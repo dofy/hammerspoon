@@ -34,6 +34,8 @@ local modules = ...
 -- modules.keycast.config.margin = 24
 -- modules.keycast.config.types = { shortcuts = true, text = false, special = true, mouse = false }
 -- modules.keycast.config.showModifiers = true -- show held modifier keys
+-- modules.keycast.config.modifierSides = "both" -- off / right / both: badge left/right modifiers
+-- modules.keycast.config.sideBadgeScale = 0.46 -- side badge size relative to fontSize
 -- modules.keycast.config.colors = { background = { white = 0.12, alpha = 0.9 }, text = { white = 1, alpha = 1 } }
 -- modules.keycast.config.fontName = "JetBrainsMono Nerd Font" -- falls back to Menlo if unavailable
 -- modules.keycast.config.fontSize = 42

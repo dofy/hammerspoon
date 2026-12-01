@@ -8,6 +8,9 @@ M.config = {
     margin = 24,
     types = { shortcuts = true, text = false, special = true, mouse = false },
     showModifiers = false, -- show held modifiers until released
+    modifierSides = "off", -- off | right | both: mark which side a modifier came from
+    sideMarks = { left = "L", right = "R" },
+    sideBadgeScale = 0.46, -- side badge edge as a fraction of fontSize
     sequenceDelay = 0.5, -- inactivity before starting a new text line
     linger = 2.0, -- seconds before fading
     fadeDuration = 0.2,
@@ -110,6 +113,30 @@ local function layoutRows()
             text = displayText(row, rawText)
             size = hs.drawing.getTextDrawingSize(text, { font = activeFont, size = cfg.fontSize })
         end
+        -- Badged rows lay each modifier out separately, leaving room for the badges.
+        local segments
+        if size and row.marks and row.marks.len and rawText == row.text then
+            local style = { font = activeFont, size = cfg.fontSize }
+            local b = cfg.fontSize * (cfg.sideBadgeScale or 0.46)
+            local markAt = {}
+            for _, m in ipairs(row.marks) do markAt[m.at] = m.mark end
+            segments = {}
+            local cursor, pos = 0, 0
+            for _, code in utf8.codes(text:sub(1, row.marks.len)) do
+                local char = utf8.char(code)
+                local mark = markAt[pos]
+                if mark then cursor = cursor + (pos == 0 and b * 0.45 or b * 0.75) end
+                segments[#segments + 1] = { text = char, x = cursor, mark = mark }
+                cursor = cursor + hs.drawing.getTextDrawingSize(char, style).w
+                pos = pos + #char
+            end
+            local rest = text:sub(row.marks.len + 1)
+            if rest ~= "" then
+                segments[#segments + 1] = { text = rest, x = cursor }
+                cursor = cursor + hs.drawing.getTextDrawingSize(rest, style).w
+            end
+            size = { w = cursor, h = size.h }
+        end
         local w = math.min(math.max((size and size.w or cfg.fontSize) + 24, 42), right - left)
         local x = cfg.position:find("Right") and right - w - margin or left + margin
         local baseY = cfg.position:find("top") and top + margin + (i - 1) * stride or bottom - h - margin - (#rows - i) * stride
@@ -133,8 +160,32 @@ local function layoutRows()
             end
             elements[#elements + 1] = { type = "rectangle", action = "stroke", strokeColor = cfg.colors.text, strokeWidth = 1.5, roundedRectRadii = radii, frame = outline }
         else
-            elements[#elements + 1] = { type = "text", text = text, textColor = cfg.colors.text, textFont = activeFont, textSize = cfg.fontSize,
-                textAlignment = "center", frame = { x = 6, y = (h - cfg.fontSize * 1.3) / 2, w = w - 12, h = cfg.fontSize * 1.3 } }
+            local textY = (h - cfg.fontSize * 1.3) / 2
+            if not segments then
+                elements[#elements + 1] = { type = "text", text = text, textColor = cfg.colors.text, textFont = activeFont, textSize = cfg.fontSize,
+                    textAlignment = "center", frame = { x = 6, y = textY, w = w - 12, h = cfg.fontSize * 1.3 } }
+            else
+                -- Side badges: an inverted rounded square on the lower-left corner of each marked symbol.
+                local startX = (w - size.w) / 2
+                local b = cfg.fontSize * (cfg.sideBadgeScale or 0.46)
+                local badgeColor = {}
+                for k, v in pairs(cfg.colors.background) do badgeColor[k] = v end
+                badgeColor.alpha = 1
+                for _, seg in ipairs(segments) do
+                    elements[#elements + 1] = { type = "text", text = seg.text, textColor = cfg.colors.text, textFont = activeFont,
+                        textSize = cfg.fontSize, frame = { x = startX + seg.x, y = textY, w = w, h = cfg.fontSize * 1.3 } }
+                end
+                for _, seg in ipairs(segments) do
+                    if seg.mark then
+                        local bx = startX + seg.x - b * 0.45
+                        local by = textY + cfg.fontSize * 1.0 - b * 0.6
+                        elements[#elements + 1] = { type = "rectangle", action = "strokeAndFill", fillColor = cfg.colors.text,
+                            strokeColor = badgeColor, strokeWidth = math.max(1.5, b * 0.12), roundedRectRadii = { xRadius = b * 0.25, yRadius = b * 0.25 }, frame = { x = bx, y = by, w = b, h = b } }
+                        elements[#elements + 1] = { type = "text", text = seg.mark, textColor = badgeColor, textFont = activeFont,
+                            textSize = b * 0.8, textAlignment = "center", frame = { x = bx, y = by + b * 0.02, w = b, h = b * 1.2 } }
+                    end
+                end
+            end
         end
         row.canvas:replaceElements(elements):show()
     end
@@ -162,7 +213,7 @@ local function animateRows()
     if #rows == 0 and animationTimer then animationTimer:stop(); animationTimer = nil end
 end
 
-local function show(text, mouseButton, row, kind, repeatCount)
+local function show(text, mouseButton, row, kind, repeatCount, marks)
     if not active then return end
     if not row then
         local c = hs.canvas.new({ x = 0, y = 0, w = 1, h = 1 })
@@ -182,6 +233,7 @@ local function show(text, mouseButton, row, kind, repeatCount)
         end
     end
     row.text, row.mouseButton, row.kind, row.repeatCount, row.updatedAt = text, mouseButton, kind, repeatCount, hs.timer.secondsSinceEpoch()
+    row.marks = marks
     row.canvas:alpha(1)
     layoutRows()
     if not animationTimer then animationTimer = hs.timer.doEvery(1 / 30, animateRows) end
@@ -209,6 +261,45 @@ local physicalKeys = {
     [88] = {"6", "6"}, [89] = {"7", "7"}, [91] = {"8", "8"}, [92] = {"9", "9"},
 }
 
+-- getFlags() merges both sides, so sides come from the device bits in rawFlags().
+-- Keyboards that leave those bits unset fall back to the plain symbol.
+local masks = hs.eventtap.event.rawFlagMasks
+local modifierOrder = {
+    { "ctrl", "⌃", masks.deviceLeftControl, masks.deviceRightControl },
+    { "alt", "⌥", masks.deviceLeftAlternate, masks.deviceRightAlternate },
+    { "shift", "⇧", masks.deviceLeftShift, masks.deviceRightShift },
+    { "cmd", "⌘", masks.deviceLeftCommand, masks.deviceRightCommand },
+}
+-- Returns the symbols plus a list of corner badges, each anchored at a byte offset
+-- into the label, so the side letter is drawn on the symbol instead of beside it.
+local function modifierLabel(flags, raw, skipShift)
+    local mode, names = M.config.modifierSides, M.config.sideMarks or {}
+    local label, marks = "", {}
+    local function add(symbol, mark)
+        if mark and mark ~= "" then marks[#marks + 1] = { at = #label, mark = mark } end
+        label = label .. symbol
+    end
+    for _, m in ipairs(modifierOrder) do
+        local name, symbol, leftMask, rightMask = m[1], m[2], m[3], m[4]
+        if flags[name] and not (name == "shift" and skipShift) then
+            local left = raw and raw & leftMask ~= 0
+            local right = raw and raw & rightMask ~= 0
+            if mode == "off" or (not left and not right) then add(symbol)
+            else
+                if left then add(symbol, mode == "both" and names.left or nil) end
+                if right then add(symbol, names.right) end
+            end
+        end
+    end
+    if #marks > 0 then marks.len = #label end
+    return label, marks
+end
+local function marksKey(marks)
+    local parts = {}
+    for _, m in ipairs(marks or {}) do parts[#parts + 1] = m.at .. m.mark end
+    return table.concat(parts, ",")
+end
+
 local function keyText(event)
     local flags, code = event:getFlags(), event:getKeyCode()
     local name = hs.keycodes.map[code] or ""
@@ -234,12 +325,8 @@ local function keyText(event)
         key = name:upper()
     end
     if key == "" then return end
-    local mods = ""
-    if flags.ctrl then mods = mods .. "⌃" end
-    if flags.alt then mods = mods .. "⌥" end
-    if flags.shift and (isShortcut or isSpecial) then mods = mods .. "⇧" end
-    if flags.cmd then mods = mods .. "⌘" end
-    return mods .. key, isText and "text" or "action", isShortcut
+    local mods, marks = modifierLabel(flags, event:rawFlags(), not (isShortcut or isSpecial))
+    return mods .. key, isText and "text" or "action", isShortcut, marks
 end
 
 -- End a text run after showing a space or punctuation, including common CJK punctuation.
@@ -255,7 +342,7 @@ local function endsTextRun(label)
 end
 
 local function handleKey(event)
-    local label, kind = keyText(event)
+    local label, kind, _, marks = keyText(event)
     if not label then
         lastRepeatRow = nil
         local flags = event:getFlags()
@@ -263,7 +350,8 @@ local function handleKey(event)
         return
     end
     local now = hs.timer.secondsSinceEpoch()
-    local repeating = M.config.repeatMode == "badge" and lastRepeatRow and lastRepeatRow.repeatLabel == label
+    local repeatLabel = label .. "|" .. marksKey(marks)
+    local repeating = M.config.repeatMode == "badge" and lastRepeatRow and lastRepeatRow.repeatLabel == repeatLabel
         and lastRepeatRow.kind == kind and now - lastRepeatRow.updatedAt <= M.config.sequenceDelay
     if kind == "text" then
         if currentTextRow and now - currentTextRow.updatedAt > M.config.sequenceDelay then currentTextRow = nil end
@@ -273,15 +361,15 @@ local function handleKey(event)
         local limit = math.max(1, math.floor(M.config.maxTextLength))
         if length and length > limit then text = text:sub(utf8.offset(text, length - limit + 1)) end
         currentTextRow = show(text, nil, row, kind)
-        currentTextRow.repeatLabel = label
+        currentTextRow.repeatLabel = repeatLabel
         lastRepeatRow = currentTextRow
         if endsTextRun(label) then currentTextRow = nil end
     else
         currentTextRow = nil
         local row = repeating and lastRepeatRow or nil
         local count = row and (row.repeatCount or 1) + 1 or 1
-        lastRepeatRow = show(label, nil, row, kind, count)
-        lastRepeatRow.repeatLabel = label
+        lastRepeatRow = show(label, nil, row, kind, count, marks)
+        lastRepeatRow.repeatLabel = repeatLabel
     end
 end
 
@@ -299,18 +387,14 @@ local function removeModifierRow()
     elseif animationTimer then animationTimer:stop(); animationTimer = nil end
 end
 
-local function handleModifiers(flags)
-    local label = ""
-    if flags.ctrl then label = label .. "⌃" end
-    if flags.alt then label = label .. "⌥" end
-    if flags.shift then label = label .. "⇧" end
-    if flags.cmd then label = label .. "⌘" end
+local function handleModifiers(flags, raw)
+    local label, marks = modifierLabel(flags, raw)
     if flags.fn then label = label .. "fn" end
     if label == "" then
         modifiersSuppressed = false
         removeModifierRow()
     elseif not modifiersSuppressed then
-        modifierRow = show(label, nil, modifierRow, "modifiers")
+        modifierRow = show(label, nil, modifierRow, "modifiers", nil, marks)
     end
 end
 
@@ -384,8 +468,8 @@ function M.start()
     tap = hs.eventtap.new({ types.keyDown, types.flagsChanged, types.leftMouseDown, types.rightMouseDown, types.otherMouseDown }, function(event)
         if event:getType() == types.flagsChanged then
             if M.config.showModifiers then
-                local flags = event:getFlags()
-                hs.timer.doAfter(0, function() if active then handleModifiers(flags) end end)
+                local flags, raw = event:getFlags(), event:rawFlags()
+                hs.timer.doAfter(0, function() if active then handleModifiers(flags, raw) end end)
             end
             return false
         end
