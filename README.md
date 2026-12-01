@@ -9,7 +9,7 @@ A personal macOS toolkit for navigating displays, showing keystrokes, and keepin
 | Module | What it does | Guide |
 | :--- | :--- | :--- |
 | ☀️ **Brightness** | Adjust the display under the pointer, including external DDC displays. | [Display controls](#display-controls) |
-| ⌨️ **Keycast** | Show keystrokes, shortcuts and held modifiers in a temporary overlay. | [Keycast →](docs/keycast.md) |
+| ⌨️ **Keycast** | Show keystrokes, shortcuts and held modifiers in a temporary overlay, optionally marking left and right modifiers. | [Keycast →](docs/keycast.md) |
 | 🖱️ **Mouse Follow** | Move the pointer to a window’s display when focus changes. | [Configuration](#make-it-yours) |
 | 📊 **Keystats** | Record shortcut usage and explore it in a local dashboard or CLI. | [Keystats →](docs/keystats.md) |
 | 📍 **Statusbar** | Mount small menu-bar widgets for Kaon Router, network speed and battery. | [Statusbar →](docs/statusbar.md) |
@@ -51,6 +51,7 @@ local modules = ...
 modules.keycast.config.enabled = true
 modules.keycast.config.target = "mouseScreen"
 modules.keycast.config.showModifiers = true
+modules.keycast.config.modifierSides = "both"  -- badge left/right modifiers
 modules.statusbar.config.widgets = { "netspeed", "battery" }
 -- modules.keystats = nil  -- disable a module on this machine
 ```
@@ -98,6 +99,6 @@ Spoons/                Bundled Hammerspoon extensions
 
 ## Guides
 
-- ⌨️ [Keycast](docs/keycast.md) — display modes, placement and timing.
+- ⌨️ [Keycast](docs/keycast.md) — display modes, placement, timing and left/right modifier badges.
 - 📊 [Keystats](docs/keystats.md) — CLI, dashboard, collection and storage.
 - 📍 [Statusbar](docs/statusbar.md) — widget configuration, Kaon setup and widget authoring.
