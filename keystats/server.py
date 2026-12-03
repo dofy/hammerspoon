@@ -21,14 +21,7 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-LOCAL = ("unixepoch", "localtime")
-KEY_LABEL = "CASE WHEN length(k.name)=1 THEN upper(k.name) ELSE k.name END"
-
-FROM = """
-  FROM event e
-  JOIN app a ON a.id = e.app_id
-  LEFT JOIN keyname k ON k.keycode = e.keycode
-"""
+from report import open_report_db, report_data
 
 
 def exit_with_parent(interval: float = 2.0) -> None:
@@ -80,40 +73,9 @@ def epoch_of(value: str) -> int:
     raise ValueError(f"cannot parse time {value!r}")
 
 
-def rows(con, sql, params=()):
-    cur = con.execute(sql, params)
-    cols = [c[0] for c in cur.description]
-    return [dict(zip(cols, r)) for r in cur.fetchall()]
-
-
 def payload(con, since: str) -> dict:
-    ts_from, ts_to = epoch_of(since), int(time.time())
-    where = "e.ts >= ? AND e.ts <= ?"
-    p = (ts_from, ts_to)
-
-    meta = rows(con, f"""
-        SELECT coalesce(sum(e.n), 0) AS total,
-               count(DISTINCT e.mods || '/' || e.keycode) AS combos,
-               count(DISTINCT a.id) AS apps,
-               strftime('%Y-%m-%d %H:%M', min(e.ts), ?, ?) AS first_event,
-               strftime('%Y-%m-%d %H:%M', max(e.ts), ?, ?) AS last_event
-        {FROM} WHERE {where}""", (*LOCAL, *LOCAL, *p))[0]
-    meta.update(since=since, ts_from=ts_from, ts_to=ts_to,
-                live=True, generated=int(time.time()))
-
-    data = {
-        "meta": meta,
-        "combos": rows(con, f"""
-            SELECT a.name AS app, e.mods AS mods, k.name AS key, sum(e.n) AS n
-            {FROM} WHERE {where} GROUP BY 1, 2, 3 ORDER BY n DESC""", p),
-        "timeline": rows(con, f"""
-            SELECT (e.ts / 3600) * 3600 AS h, a.name AS app, sum(e.n) AS n
-            {FROM} WHERE {where} GROUP BY 1, 2 ORDER BY 1""", p),
-        "switches": rows(con, f"""
-            SELECT e.mods AS mods, k.name AS key, s.name AS target, sum(e.n) AS n
-            {FROM} JOIN app s ON s.id = e.switch_to
-            WHERE {where} GROUP BY 1, 2, 3 ORDER BY n DESC""", p),
-    }
+    data = report_data(con, since, epoch_of(since), int(time.time()))
+    data["meta"].update(live=True, generated=int(time.time()))
     return data
 
 
@@ -144,11 +106,8 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(url.query)
             since = (q.get("since") or ["7d"])[0]
             try:
-                con = sqlite3.connect(f"file:{self.server.db}?mode=ro", uri=True)
-                try:
+                with open_report_db(self.server.db) as con:
                     body = json.dumps(payload(con, since)).encode("utf-8")
-                finally:
-                    con.close()
             except ValueError as exc:
                 return self._send(400, json.dumps({"error": str(exc)}).encode(),
                                   "application/json; charset=utf-8")

@@ -86,7 +86,8 @@ local NAVIGATION_KEY_NAMES = {
 }
 
 local tap, flushTimer, watchdogTimer, appWatcher
-local serverTask, serverRestarts, serverWanted = nil, 0, false
+local serverTask, restartTimer
+local serverGeneration, serverRestarts = 0, 0
 local db, stmts
 local buffer, bufferCount = {}, 0
 local appCache = {}
@@ -96,7 +97,7 @@ local currentApp = { bundle = "unknown", name = "unknown" }
 local lastKey = nil
 local lastQuit = nil
 local lastMark = nil
-local prevShutdownCallback
+local restoreShutdownCallback
 
 local log = hs.logger.new("keystats", "info")
 
@@ -359,10 +360,10 @@ end
 
 local startServer   -- forward declaration: the exit callback relaunches it
 
-local function onServerExit(code, stdout, stderr)
+local function onServerExit(generation, code, stdout, stderr)
+    if generation ~= serverGeneration then return end
     local out = ((stderr or "") .. (stdout or "")):gsub("%s+$", "")
     serverTask = nil
-    if not serverWanted then return end
 
     if out:find("Address already in use") then
         log.w("dashboard port is already served by another process, not retrying")
@@ -375,8 +376,10 @@ local function onServerExit(code, stdout, stderr)
     serverRestarts = serverRestarts + 1
     log.wf("dashboard exited (code %s), restarting in %ds: %s",
         tostring(code), M.config.server.restartDelay, out)
-    hs.timer.doAfter(M.config.server.restartDelay, function()
-        if serverWanted then startServer() end
+    restartTimer = hs.timer.doAfter(M.config.server.restartDelay, function()
+        if generation ~= serverGeneration then return end
+        restartTimer = nil
+        startServer()
     end)
 end
 
@@ -390,7 +393,8 @@ startServer = function()
         return
     end
 
-    serverTask = hs.task.new(cfg.python, onServerExit, {
+    local generation = serverGeneration
+    serverTask = hs.task.new(cfg.python, function(...) onServerExit(generation, ...) end, {
         script,
         "--db", M.config.dbPath,
         "--template", hs.configdir .. "/keystats/report.html",
@@ -409,7 +413,9 @@ startServer = function()
 end
 
 local function stopServer()
-    serverWanted = false
+    -- A terminated task can deliver its exit callback after the next start.
+    serverGeneration = serverGeneration + 1
+    if restartTimer then restartTimer:stop(); restartTimer = nil end
     if serverTask then
         serverTask:terminate()
         serverTask = nil
@@ -511,15 +517,24 @@ function M.start()
     end)
 
     if M.config.server.enabled then
-        serverWanted, serverRestarts = true, 0
+        serverRestarts = 0
         startServer()
     end
 
-    prevShutdownCallback = hs.shutdownCallback
-    hs.shutdownCallback = function()
-        flush()
-        stopServer()
-        if prevShutdownCallback then prevShutdownCallback() end
+    local previous = hs.shutdownCallback
+    local active = true
+    local function shutdown()
+        if active then
+            flush()
+            stopServer()
+        end
+        if previous then previous() end
+    end
+    hs.shutdownCallback = shutdown
+    restoreShutdownCallback = function()
+        -- A later owner may still chain through us after this collector stops.
+        active = false
+        if hs.shutdownCallback == shutdown then hs.shutdownCallback = previous end
     end
 
     log.i("started, writing to " .. M.config.dbPath)
@@ -527,6 +542,10 @@ function M.start()
 end
 
 function M.stop()
+    if restoreShutdownCallback then
+        restoreShutdownCallback()
+        restoreShutdownCallback = nil
+    end
     stopServer()
     if tap then tap:stop(); tap = nil end
     if flushTimer then flushTimer:stop(); flushTimer = nil end

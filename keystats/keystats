@@ -244,15 +244,7 @@ cmd_prune() {
   [[ -n $OLDER ]] || die "--older-than required, e.g. --older-than 90d"
   local cut=$(epoch_of $OLDER)
   print "rolling up events before $(date -r $cut '+%Y-%m-%d %H:%M') to hour granularity"
-  $SQLITE "$DB" "
-    BEGIN IMMEDIATE;
-    CREATE TEMP TABLE rolled AS
-      SELECT (ts/3600)*3600 AS ts, app_id, mods, keycode, sum(n) AS n
-      FROM event WHERE ts < $cut GROUP BY 1,2,3,4;
-    DELETE FROM event WHERE ts < $cut;
-    INSERT INTO event(ts,app_id,mods,keycode,n) SELECT ts,app_id,mods,keycode,n FROM rolled;
-    COMMIT;
-    VACUUM;"
+  /usr/bin/python3 "$SELF_DIR/prune.py" "$DB" "$cut"
   cmd_status
 }
 
@@ -262,45 +254,8 @@ cmd_report() {
   parse_opts "$@"
   [[ -f $TEMPLATE ]] || die "template missing: $TEMPLATE"
   local out=${OUT:-${DB:h}/report.html}
-  local tmp=$(mktemp -t keystats-data)
-
-  # Bounded datasets; the page does all pivoting client-side.
-  {
-    print -n '{"meta":'
-    $SQLITE -json "$DB" "
-      SELECT '$SINCE' AS since, $TS_FROM AS ts_from, $TS_TO AS ts_to,
-             coalesce(sum(e.n),0) AS total,
-             count(DISTINCT e.mods||'/'||e.keycode) AS combos,
-             count(DISTINCT a.id) AS apps,
-             strftime('%Y-%m-%d %H:%M', min(e.ts),$LOCAL) AS first_event,
-             strftime('%Y-%m-%d %H:%M', max(e.ts),$LOCAL) AS last_event
-      $FROM WHERE $WHERE" | sed 's/^\[//; s/\]$//'
-    print -n ',"combos":'
-    $SQLITE -json "$DB" "
-      SELECT a.name AS app, e.mods AS mods, k.name AS key, sum(e.n) AS n
-      $FROM WHERE $WHERE GROUP BY 1,2,3 ORDER BY n DESC"
-    print -n ',"timeline":'
-    $SQLITE -json "$DB" "
-      SELECT (e.ts/3600)*3600 AS h, a.name AS app, sum(e.n) AS n
-      $FROM WHERE $WHERE GROUP BY 1,2 ORDER BY 1"
-    print -n ',"switches":'
-    $SQLITE -json "$DB" "
-      SELECT e.mods AS mods, k.name AS key, s.name AS target, sum(e.n) AS n
-      $FROM JOIN app s ON s.id = e.switch_to
-      WHERE $WHERE GROUP BY 1,2,3 ORDER BY n DESC"
-    print -n '}'
-  } > $tmp
-
-  # Substitute via a file read so no shell escaping of the JSON is needed.
-  DATA_FILE=$tmp TEMPLATE=$TEMPLATE OUT=$out python3 -c '
-import os
-tpl = open(os.environ["TEMPLATE"]).read()
-data = open(os.environ["DATA_FILE"]).read()
-marker = "/*__KEYSTATS_DATA__*/null"
-assert marker in tpl, "template lost its data marker"
-open(os.environ["OUT"], "w").write(tpl.replace(marker, data))
-'
-  rm -f $tmp
+  python3 "$SELF_DIR/report.py" --app="$APP" --mods="$MODS" --key="$KEY" -- \
+    "$DB" "$TEMPLATE" "$out" "$SINCE" "$TS_FROM" "$TS_TO"
   print "wrote $out"
   if (( OPEN )); then open "$out"; fi
 }
