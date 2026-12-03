@@ -4,6 +4,8 @@
 
 `keycast.lua` displays keystrokes in a temporary overlay. It starts off by default; press `Control + Option + Command + K` to toggle it. A single status panel appears at the center of the pointer’s screen, updates in place when toggled repeatedly, and fades out after one second. Keycast does not record input. Configure it in `init.local.lua` before reloading; examples are in `init.local.example.lua`.
 
+When macOS enables Secure Input or Accessibility identifies the focused control as a password field, Keycast pins “🔒 安全输入 · 新按键已隐藏” to the bottom of the target window or screen, using the configured horizontal alignment and margin. Existing bubbles move up to make room and finish fading at their usual pace. Hover over the notice to hide it and click the controls underneath. Moving the pointer away reveals it in the same slot while protection is active. New keys, shortcuts, modifier changes and clicks stay hidden until protection ends. The next keystroke starts a fresh line. For a custom password prompt that exposes neither signal, use the toggle to pause Keycast manually.
+
 For a screen-corner overlay with physical key labels and repeat badges, add this to `init.local.lua`:
 
 ```lua
@@ -29,4 +31,4 @@ The watcher reloads the configuration when the file is saved. The default text s
 - `fontName` defaults to `JetBrainsMono Nerd Font`, chosen to distinguish similar keys such as `I`, `l`, `1`, `O`, `o` and `0`. At module startup, Keycast checks whether the selected font is installed. If it is unavailable, it automatically uses `Menlo`, then the system font if needed; no font installation is required. Set `fontName` to another installed font in `init.local.lua` to override the preference, and reload to apply it.
 - `hotkey`, `colors`, `fontName`, `fontSize`, `sequenceDelay`, `linger`, `fadeDuration`, `floatDistance` (points a row drifts upward while fading; `0` disables), `moveDuration`, `maxRows`, `repeatMode`, `maxTextLength`, and startup `enabled` are configurable. Set `hotkey = nil` to omit the binding.
 
-The overlay joins Spaces and supports full-screen windows. macOS Secure Input prevents keyboard events from reaching Hammerspoon. Text shows key events, not necessarily the final text committed by an input method; enabling text can expose sensitive input during screen sharing.
+The overlay joins Spaces and supports full-screen windows. Enabling text can expose sensitive input typed in ordinary fields during screen sharing.

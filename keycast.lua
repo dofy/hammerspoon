@@ -28,6 +28,8 @@ M.config = {
 
 local tap, binding, watchdog, animationTimer
 local statusCanvas, statusTimer, statusFadeTimer
+local privacyCanvas, privacyBounds, hoverTimer
+local privacyTimer, inputPaused, inputGeneration = nil, false, 0
 local activeFont
 local active = false
 local modifiersSuppressed = false
@@ -40,7 +42,7 @@ local special = {
 local function windowFrame()
     if M.config.target == "mouseScreen" then
         local screen = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
-        return screen:frame(), screen
+        return screen and screen:frame(), screen
     end
     local win
     if M.config.target == "mouse" then
@@ -57,7 +59,7 @@ local function windowFrame()
     end
     if win then return win:frame(), win:screen() end
     local screen = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
-    return screen:frame(), screen
+    return screen and screen:frame(), screen
 end
 
 -- Each line has its own canvas and expiry, so old lines can move and fade independently.
@@ -207,12 +209,12 @@ end
 
 -- Gives the row its slot; animateRows eases row.y there from where it is now.
 -- row.y is the slot position without the fade-out float.
-local function placeRow(row, frame)
+local function placeRow(row, frame, preserveFade)
     local cfg = M.config
     local now = hs.timer.secondsSinceEpoch()
     -- A fading row pushed aside would vanish mid-move, reading as hidden behind
     -- the new row; rewind its fade so it outlives the move.
-    if row.y and not row.persistent and frame.y ~= row.targetY then
+    if not preserveFade and row.y and not row.persistent and frame.y ~= row.targetY then
         local latest = cfg.linger + math.max(0, math.max(0, cfg.fadeDuration) - cfg.moveDuration)
         if now - row.fadeFrom > latest then
             row.fadeFrom = now - latest
@@ -282,20 +284,84 @@ local function renderRow(row, w, h, text, width, segments)
     row.canvas:replaceElements(elements):show()
 end
 
-local function layoutRows()
+-- Offset is the distance from the newest row's slot, away from the anchor.
+local function overlayFrame(left, top, right, bottom, w, h, offset)
+    local position, margin = M.config.position, math.max(0, M.config.margin)
+    local x = position:find("Right") and right - w - margin or left + margin
+    local y = position:find("top") and top + margin + offset or bottom - h - margin - offset
+    if position == "center" then
+        x, y = left + (right - left - w) / 2, top + (bottom - top - h) / 2 - offset
+    end
+    return { x = math.max(left, math.min(x, right - w)), y = math.max(top, math.min(y, bottom - h)), w = w, h = h }
+end
+
+local function dismissPrivacyNotice()
+    if hoverTimer then hoverTimer:stop(); hoverTimer = nil end
+    if privacyCanvas then privacyCanvas:delete(); privacyCanvas = nil end
+    privacyBounds = nil
+end
+
+local function updateNoticeHover()
+    if not privacyCanvas then return end
+    -- The frame remains available while hidden. No mouse events are captured.
+    local f, p = privacyCanvas:frame(), hs.mouse.absolutePosition()
+    local inside = p.x >= f.x and p.x < f.x + f.w and p.y >= f.y and p.y < f.y + f.h
+    if inside and privacyCanvas:isShowing() then privacyCanvas:hide()
+    elseif not inside and not privacyCanvas:isShowing() then privacyCanvas:show() end
+end
+
+local function positionPrivacyNotice(left, top, right, bottom)
+    local cfg = M.config
+    local style = { font = ".AppleSystemUIFont", size = math.min(18, cfg.fontSize) }
+    local label = "🔒 安全输入 · 新按键已隐藏"
+    local function width(text)
+        return hs.drawing.getTextDrawingSize(text, style).w + LAYOUT.padding
+    end
+    local w = width(label)
+    if w > right - left then label = "🔒"; w = math.min(width(label), right - left) end
+    local h = math.min(style.size * 2, bottom - top)
+    local frame = overlayFrame(left, top, right, bottom, w, h, 0)
+    frame.y = math.max(top, bottom - h - math.max(0, cfg.margin))
+    local textHeight = style.size * LAYOUT.textHeight
+    if privacyCanvas then privacyCanvas:frame(frame) else privacyCanvas = newOverlayCanvas(frame) end
+    privacyCanvas:replaceElements({
+        { type = "rectangle", action = "fill", roundedRectRadii = { xRadius = h / 2, yRadius = h / 2 }, fillColor = cfg.colors.background },
+        { type = "text", text = label, textColor = cfg.colors.text, textFont = style.font, textSize = style.size,
+            textAlignment = "center", frame = { x = 0, y = (h - textHeight) / 2, w = w, h = textHeight } },
+    })
+    updateNoticeHover()
+    if not hoverTimer then hoverTimer = hs.timer.doEvery(1 / 20, updateNoticeHover) end
+    return frame.y
+end
+
+local function layoutRows(preserveFade)
     local cfg = M.config
     local left, top, right, bottom = overlayBounds()
-    if not left then return end
+    if not left then
+        if privacyCanvas then dismissPrivacyNotice() end
+        return
+    end
+    local noticeTop
+    if inputPaused then
+        -- Only the target can move while input is paused. Repeated privacy
+        -- polls must not restart the history's movement or fade.
+        if privacyBounds and privacyBounds.left == left and privacyBounds.top == top
+            and privacyBounds.right == right and privacyBounds.bottom == bottom then return end
+        privacyBounds = { left = left, top = top, right = right, bottom = bottom }
+        noticeTop = positionPrivacyNotice(left, top, right, bottom)
+    end
     local h = math.min(cfg.fontSize * LAYOUT.rowHeight, bottom - top)
-    local stride, margin = h + LAYOUT.rowGap, math.max(0, cfg.margin)
+    local stride = h + LAYOUT.rowGap
     for i, row in ipairs(rows) do
         local text, width, segments = measureRow(row, math.max(1, right - left - LAYOUT.padding))
         local w = math.min(math.max((width or cfg.fontSize) + LAYOUT.padding, LAYOUT.minWidth), right - left)
-        local x = cfg.position:find("Right") and right - w - margin or left + margin
-        local y = cfg.position:find("top") and top + margin + (i - 1) * stride or bottom - h - margin - (#rows - i) * stride
-        if cfg.position == "center" then x, y = left + (right - left - w) / 2, top + (bottom - top - h) / 2 - (#rows - i) * stride end
-        x, y = math.max(left, math.min(x, right - w)), math.max(top, math.min(y, bottom - h))
-        placeRow(row, { x = x, y = y, w = w, h = h })
+        local slot = cfg.position:find("top") and i - 1 or #rows - i
+        local frame = overlayFrame(left, top, right, bottom, w, h, slot * stride)
+        if noticeTop then
+            local maxBottom = noticeTop - LAYOUT.rowGap - (#rows - i) * stride
+            frame.y = math.max(top, math.min(frame.y, maxBottom - h))
+        end
+        placeRow(row, frame, preserveFade)
         renderRow(row, w, h, text, width, segments)
     end
 end
@@ -335,6 +401,49 @@ local function show(text, mouseButton, row, kind, repeatCount, marks)
     layoutRows()
     if not animationTimer then animationTimer = hs.timer.doEvery(1 / 30, animateRows) end
     return row
+end
+
+local function isProtectedInput()
+    if hs.eventtap.isSecureInputEnabled() then return true end
+    local app = hs.application.frontmostApplication()
+    if not app then return true end
+    -- Bound each AX request so an unresponsive app cannot stall typing.
+    local appElement = hs.axuielement.applicationElement(app)
+    if not appElement or not appElement:setTimeout(0.03) then return true end
+    local field, err = appElement:attributeValue("AXFocusedUIElement")
+    local subrole
+    if field then
+        if not field:setTimeout(0.03) then return true end
+        subrole, err = field:attributeValue("AXSubrole")
+    end
+    -- Many ordinary controls have no subrole. Retry communication failures
+    -- with the overlay paused. Never request the field's value.
+    return subrole == "AXSecureTextField" or (err ~= nil and err ~= "Attribute is not supported by target")
+end
+
+local function refreshPrivacy(trackTarget)
+    local paused = isProtectedInput()
+    if paused ~= inputPaused then
+        inputPaused = paused
+        inputGeneration = inputGeneration + 1
+        if paused then
+            currentTextRow, lastRepeatRow, modifiersSuppressed = nil, nil, false
+            -- The release event may never arrive. Let the last held-modifier
+            -- bubble expire just like any other pre-existing history row.
+            if modifierRow then
+                modifierRow.persistent = false
+                modifierRow.fadeFrom = hs.timer.secondsSinceEpoch()
+                modifierRow = nil
+            end
+            layoutRows(true)
+        else
+            dismissPrivacyNotice()
+            if #rows > 0 then layoutRows(true) end
+        end
+    elseif paused and trackTarget then
+        layoutRows(true)
+    end
+    return paused
 end
 
 -- macOS virtual key codes identify physical key positions. These labels follow
@@ -501,8 +610,19 @@ end
 
 function M.setEnabled(enabled)
     active = enabled
-    if tap then if active then tap:start() else tap:stop() end end
-    if not active then clearRows() end
+    if active and tap then
+        refreshPrivacy()
+        tap:start()
+        -- Secure Input can stop all keyboard events, even on entry and exit.
+        if not privacyTimer then privacyTimer = hs.timer.doEvery(0.25, function() refreshPrivacy(true) end) end
+    else
+        if tap then tap:stop() end
+        if privacyTimer then privacyTimer:stop(); privacyTimer = nil end
+        inputGeneration = inputGeneration + 1
+        inputPaused = false
+        dismissPrivacyNotice()
+        clearRows()
+    end
 end
 
 local function showToggleStatus()
@@ -554,28 +674,28 @@ function M.start()
     activeFont = resolveFont(M.config.fontName)
     local types = hs.eventtap.event.types
     tap = hs.eventtap.new({ types.keyDown, types.flagsChanged, types.leftMouseDown, types.rightMouseDown, types.otherMouseDown }, function(event)
-        if event:getType() == types.flagsChanged then
-            if M.config.showModifiers then
-                local flags, raw = event:getFlags(), event:rawFlags()
-                hs.timer.doAfter(0, function() if active then handleModifiers(flags, raw) end end)
+        if not active then return false end
+        local kind = event:getType()
+        if kind == types.flagsChanged and not M.config.showModifiers then return false end
+        if kind ~= types.keyDown and kind ~= types.flagsChanged and not M.config.types.mouse then return false end
+        if refreshPrivacy() then return false end
+        local generation = inputGeneration
+        hs.timer.doAfter(0, function()
+            if generation ~= inputGeneration or not active or refreshPrivacy() then return end
+            if kind == types.keyDown then
+                processKey(event)
+            elseif kind == types.flagsChanged then
+                handleModifiers(event:getFlags(), event:rawFlags())
+            else
+                local button = "left"
+                if kind == types.rightMouseDown then button = "right"
+                elseif kind == types.otherMouseDown then
+                    button = event:getProperty(hs.eventtap.event.properties.mouseEventButtonNumber) == 2 and "middle" or "other"
+                end
+                currentTextRow, lastRepeatRow = nil, nil
+                show(nil, button)
             end
-            return false
-        end
-        if event:getType() == types.keyDown then
-            hs.timer.doAfter(0, function() if active then processKey(event) end end)
-            return false
-        end
-        local mouseButton
-        if M.config.types.mouse then
-            if event:getType() == types.leftMouseDown then mouseButton = "left"
-            elseif event:getType() == types.rightMouseDown then mouseButton = "right"
-            elseif event:getType() == types.otherMouseDown then
-                mouseButton = event:getProperty(hs.eventtap.event.properties.mouseEventButtonNumber) == 2 and "middle" or "other"
-            end
-        end
-        if mouseButton then hs.timer.doAfter(0, function()
-            if active then currentTextRow = nil; lastRepeatRow = nil; show(nil, mouseButton) end
-        end) end
+        end)
         return false
     end)
     local hotkey = M.config.hotkey
