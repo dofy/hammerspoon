@@ -6,34 +6,37 @@
 <title>Keystats</title>
 <style>
 :root {
-  --bg: #f5f6f8; --panel: #ffffff; --ink: #14161a; --muted: #656d7b; --faint: #8b93a1;
+  --bg: #f5f6f8; --panel: #ffffff; --ink: #14161a; --muted: #545f70; --faint: #626d7d;
   --line: #e3e6ec; --track: #eef0f4; --accent: #3b6ef5; --accent-soft: #e3eafe;
-  --h0: #eef0f4; --h1: #d6e0fb; --h2: #aec4f8; --h3: #7fa0f2; --h4: #4b74e8; --h5: #2b4fbd;
+  --h0: #eef0f4; --h1: #d6e0fb; --h2: #aec4f8; --h3: #7fa0f2; --h4: #426bdc; --h5: #2b4fbd;
+  --action: #2b4fbd; --on-action: #ffffff;
   --sp-1: 6px; --sp-2: 10px; --sp-3: 16px; --sp-4: 22px; --sp-5: 32px;
   --radius: 12px; --radius-sm: 8px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", monospace;
   --chev: #656d7b; --ink-hot: #ffffff; --ghost: #8e97a6;
-  /* categorical series, fixed order, never cycled */
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
-  --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948; --s9: #8b93a1;
+  /* Alternate lightness so neighbouring slices of the same hue stay distinguishable. */
+  --s1: #305bcc; --s2: #8eacf0; --s3: #466a9d; --s4: #b9cff5;
+  --s5: #1e3b76; --s6: #6488d8; --s7: #394e75; --s8: #9baecc; --s9: #8b93a1;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0e1014; --panel: #171a20; --ink: #e9ebef; --muted: #a2aab8; --faint: #7d8694;
+    --bg: #0e1014; --panel: #171a20; --ink: #e9ebef; --muted: #b2bbc8; --faint: #939faf;
+    --action: #94b5ff; --on-action: #101b35;
     --line: #262a32; --track: #21252d; --accent: #7aa2ff; --accent-soft: #223055;
     --h0: #1d212a; --h1: #24304d; --h2: #2f4878; --h3: #3c63a8; --h4: #5183d6; --h5: #7aa6f0;
     --chev: #a2aab8; --ink-hot: #0e1014; --ghost: #5f6878;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-    --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #7d8694;
+    --s1: #79a3ff; --s2: #426299; --s3: #a1b8df; --s4: #527ac4;
+    --s5: #cedefa; --s6: #687e9f; --s7: #90b8fb; --s8: #354b75; --s9: #7d8694;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0e1014; --panel: #171a20; --ink: #e9ebef; --muted: #a2aab8; --faint: #7d8694;
+  --bg: #0e1014; --panel: #171a20; --ink: #e9ebef; --muted: #b2bbc8; --faint: #939faf;
+  --action: #94b5ff; --on-action: #101b35;
   --line: #262a32; --track: #21252d; --accent: #7aa2ff; --accent-soft: #223055;
   --h0: #1d212a; --h1: #24304d; --h2: #2f4878; --h3: #3c63a8; --h4: #5183d6; --h5: #7aa6f0;
   --chev: #a2aab8; --ink-hot: #0e1014; --ghost: #5f6878;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-  --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #7d8694;
+  --s1: #79a3ff; --s2: #426299; --s3: #a1b8df; --s4: #527ac4;
+  --s5: #cedefa; --s6: #687e9f; --s7: #90b8fb; --s8: #354b75; --s9: #7d8694;
 }
 * { box-sizing: border-box; }
 /* .panel and .ctrl set an explicit display, which outranks the user-agent
@@ -44,27 +47,44 @@ body {
   font: 14px/1.55 var(--mono); -webkit-font-smoothing: antialiased;
 }
 .wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-3); }
-header { margin-bottom: var(--sp-1); display: flex; align-items: flex-start; gap: var(--sp-3); }
-header > div { flex: 1; min-width: 0; }
-h1 { font-size: 21px; margin: 0 0 4px; letter-spacing: 0; }
-.sub { color: var(--muted); font-size: 13px; }
+header { margin-bottom: var(--sp-1); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px var(--sp-3); }
+h1 { display: flex; align-items: center; gap: 10px; font-size: 28px; line-height: 1.2; margin: 0; letter-spacing: -.035em; }
+.brand-mark { width: 42px; height: auto; flex: none; }
+h1 small { font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; letter-spacing: 0; }
+@media (max-width: 440px) {
+  header { column-gap: 8px; }
+  h1 { font-size: 22px; gap: 6px; }
+  .brand-mark { width: 30px; }
+  header #share { padding-inline: 8px; font-size: 12px; }
+}
+.sub { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.sub:empty { display: none; }
 
 .panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3);
 }
-.panel > h2 {
-  font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
-  margin: 0; font-weight: 600; display: flex; gap: 8px; align-items: center;
+.panel h2 {
+  font-size: 16px; line-height: 1.35; color: var(--ink);
+  margin: 0; font-weight: 600; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
 }
-.panel > h2 .scope { text-transform: none; letter-spacing: 0; color: var(--faint); font-weight: 400; }
+.panel .scope, .section-note { color: var(--muted); font-size: 12px; font-weight: 400; }
+.section-note { margin: 4px 0 0; }
 .panel > h2 .seg { margin-left: auto; }
 /* a second segmented control in the same heading reads as its own group */
 .panel > h2 .seg + .seg { margin-left: var(--sp-3); }
 
-.controls { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); }
-.ctrl { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.ctrl-k { font-size: 11px; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+.controls {
+  position: sticky; top: 0; z-index: 5; padding: 8px 12px;
+  flex-direction: row; align-items: center; gap: 8px 16px;
+}
+.controls.is-stuck {
+  border-top-left-radius: 0; border-top-right-radius: 0;
+  box-shadow: 0 6px 12px -6px rgba(0, 8, 24, .38);
+}
+.ctrl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ctrl-k { white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--muted); }
+.controls :is(select, button) { height: 32px; padding-block: 0; }
 .sel { position: relative; display: block; }
 .sel::after {
   content: ""; position: absolute; right: 12px; top: 50%; width: 7px; height: 7px;
@@ -77,21 +97,40 @@ select, button {
   padding: 7px 12px; height: 34px;
 }
 select { appearance: none; -webkit-appearance: none; width: 100%; padding-right: 34px; text-overflow: ellipsis; }
-#fApp   { min-width: 180px; max-width: 220px; }
-#fMods  { min-width: 140px; max-width: 170px; }
-#fSince { min-width: 110px; max-width: 130px; }
-button { cursor: pointer; padding: 7px 14px; }
-button:hover { border-color: var(--chev); }
+@media (min-width: 761px) {
+  #fApp { width: clamp(140px, 17vw, 220px); }
+  #fMods { width: 154px; }
+  #fSince { width: 110px; }
+}
+@media (max-width: 760px) {
+  .controls { align-items: flex-end; gap: 6px; padding: 6px 8px; }
+  .ctrl { flex: 1; flex-direction: column; align-items: stretch; gap: 2px; }
+  .ctrl-k { line-height: 16px; }
+  #rangeCtrl { flex: .8; }
+  .controls select { padding-inline: 6px 20px; font-size: 12px; }
+  .controls .sel::after { right: 7px; width: 6px; height: 6px; }
+  .controls #reset { padding-inline: 8px; font-size: 12px; }
+}
+button, .btnlike {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  cursor: pointer; font-weight: 600; white-space: nowrap;
+}
+button { padding: 0 14px; color: var(--action); background: var(--panel); }
+button:hover:not(:disabled), .btnlike:hover { border-color: var(--action); background: var(--accent-soft); }
+:is(button, .btnlike, select, summary):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
-button:disabled:hover { border-color: var(--line); }
-button.on { background: var(--accent-soft); border-color: var(--accent); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--action); }
+.primary, .primary:hover:not(:disabled) { background: var(--action); color: var(--on-action); border-color: var(--action); }
+.primary:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--on-action); }
 .seg { display: inline-flex; gap: var(--sp-1); }
-.seg.sm button { height: 26px; padding: 2px 10px; font-size: 11px; }
+.seg.sm button { height: 28px; padding: 2px 10px; font-size: 12px; }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-3); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-3); margin: 0; }
 .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-3) var(--sp-4); }
-.kpi .v { font-size: 26px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.kpi .k { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.kpi dt { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.kpi dd { margin: 8px 0 0; font-size: 28px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.kpi .icon { width: 24px; height: 24px; padding: 4px; border-radius: 6px; background: var(--accent-soft); color: var(--action); }
 
 /* No align-items: start — the two cards in a row take the row's height, so the
    shorter one lines up with the taller one. */
@@ -108,11 +147,8 @@ button.on { background: var(--accent-soft); border-color: var(--accent); }
   font-size: 12.5px; line-height: 1.15; color: var(--ink);
 }
 .key.w15 { flex-grow: 1.5; } .key.w20 { flex-grow: 2; } .key.w25 { flex-grow: 2.5; } .key.w60 { flex-grow: 6; }
-.key .n { font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; margin-top: 1px; }
-.key[data-lvl="3"] { color: #fff; }
-.key[data-lvl="3"] .n { color: rgba(255,255,255,.72); }
+.key .n { font-size: 11px; color: inherit; font-variant-numeric: tabular-nums; margin-top: 1px; }
 .key[data-lvl="4"], .key[data-lvl="5"] { color: var(--ink-hot); border-color: transparent; }
-.key[data-lvl="4"] .n, .key[data-lvl="5"] .n { color: var(--ink-hot); opacity: .66; }
 
 /* Shortcut chips: four fixed modifier slots then the key, so every row lines up.
    ⌃⌥⇧⌘ are missing from most monospace fonts, so alignment comes from a fixed
@@ -162,7 +198,7 @@ button.on { background: var(--accent-soft); border-color: var(--accent); }
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); }
-thead th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+thead th { background: var(--bg); color: var(--muted); font-weight: 600; font-size: 12px; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: var(--track); }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -185,11 +221,12 @@ td.bar-cell .fill { display: block; height: 100%; border-radius: 999px; min-widt
 
 details.panel > summary {
   cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline;
-  font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600;
+  font-size: 16px; color: var(--ink); font-weight: 600;
 }
 details.panel > summary::-webkit-details-marker { display: none; }
 details.panel > summary::before { content: "▸"; color: var(--faint); }
 details.panel[open] > summary::before { content: "▾"; }
+#detailToggle { align-self: center; }
 
 .empty { color: var(--faint); padding: var(--sp-4) 0; text-align: center; }
 /* The native title attribute waits out the OS delay before it appears, which is
@@ -215,16 +252,12 @@ details.panel[open] > summary::before { content: "▾"; }
   font-size: 12px; color: var(--muted);
 }
 .sheet-actions { display: flex; gap: var(--sp-1); align-items: center; }
-.btnlike {
-  font: inherit; color: var(--ink); background: var(--bg); text-decoration: none;
-  border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 5px 12px; cursor: pointer;
-}
-.btnlike:hover { border-color: var(--chev); }
+.btnlike { text-decoration: none; border: 1px solid var(--action); border-radius: var(--radius-sm); padding: 0 12px; height: 34px; }
 .sheet-body { overflow: auto; padding: var(--sp-3); }
 .sheet-body img { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); }
 
 footer { color: var(--faint); font-size: 12px; display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--s3); display: inline-block; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
 .dot.off { background: var(--s9); }
 td.verdict { white-space: nowrap; }
 td.verdict b { font-weight: 600; }
@@ -234,22 +267,40 @@ footer code { color: var(--muted); }
 <body>
 <div class="wrap">
   <header>
-    <div>
-      <h1>Keystats</h1>
-      <div class="sub" id="sub"></div>
-    </div>
-    <button id="share" data-noexport>Share image</button>
+    <h1><img class="brand-mark" src="keystats-logo.png" width="192" height="158" alt=""><span>Keystats <small>v0.1.0</small></span></h1>
+    <button id="share" class="primary" data-noexport>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M6 11H4v10h16V11h-2"/></svg>
+      <span>Share image</span>
+    </button>
+    <div class="sub" id="sub"></div>
   </header>
 
   <div class="panel controls">
-    <div class="ctrl" id="rangeCtrl" hidden><span class="ctrl-k">Time range</span>
+    <div class="ctrl" id="rangeCtrl" hidden><label class="ctrl-k" for="fSince">Time range</label>
       <span class="sel"><select id="fSince"></select></span></div>
-    <div class="ctrl"><span class="ctrl-k">App</span><span class="sel"><select id="fApp"></select></span></div>
-    <div class="ctrl"><span class="ctrl-k">Modifiers</span><span class="sel"><select id="fMods"></select></span></div>
-    <div class="ctrl" data-noexport><span class="ctrl-k" aria-hidden="true">&nbsp;</span><button id="reset">Reset</button></div>
+    <div class="ctrl"><label class="ctrl-k" for="fApp">App</label><span class="sel"><select id="fApp"></select></span></div>
+    <div class="ctrl"><label class="ctrl-k" for="fMods">Modifiers</label><span class="sel"><select id="fMods"></select></span></div>
+    <button id="reset" data-noexport>Reset</button>
   </div>
 
-  <div class="kpis" id="kpis"></div>
+  <dl class="kpis">
+    <div class="kpi">
+      <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 10h1m3 0h1m3 0h1m3 0h.1M8 14h8"/></svg>Modified presses</dt>
+      <dd id="pressCount">—</dd>
+    </div>
+    <div class="kpi">
+      <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8H5.5A2.5 2.5 0 1 1 8 5.5V18.5A2.5 2.5 0 1 1 5.5 16h13a2.5 2.5 0 1 1-2.5 2.5v-13A2.5 2.5 0 1 1 18.5 8Z"/></svg>Unique shortcuts</dt>
+      <dd id="shortcutCount">—</dd>
+    </div>
+    <div class="kpi">
+      <dt data-tip="Counts distinct app names in the current filters. Builds with the same name count once."><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Apps used</dt>
+      <dd id="appCount">—</dd>
+    </div>
+    <div class="kpi">
+      <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M6 16v-5m6 5V4m6 12V8"/></svg><span id="averageLabel">Avg / day</span></dt>
+      <dd id="averageCount">—</dd>
+    </div>
+  </dl>
 
   <div class="panel">
     <h2>Keyboard heatmap <span class="scope" id="kbScope"></span></h2>
@@ -259,7 +310,10 @@ footer code { color: var(--muted); }
   <!-- The ranking and the global/in-app verdict were two views of the same
        per-combination aggregate, so they are one table. -->
   <div class="panel">
-    <h2>Shortcuts <span class="scope" id="comboNote"></span></h2>
+    <div>
+      <h2>Shortcuts</h2>
+      <p class="section-note">Ranked by presses. App spread shows use across apps. Evidence tracks app switches after a press.</p>
+    </div>
     <div class="tablewrap"><table id="comboTable">
       <thead><tr><th>Shortcut</th><th class="n">Presses</th><th class="barcol"></th>
         <th class="n">Share</th><th class="n">Apps</th><th>App spread</th>
@@ -294,9 +348,10 @@ footer code { color: var(--muted); }
   <details class="panel" id="detailPanel" open>
     <summary><span class="sumtitle">Details</span> <span class="scope">Shortcut × app</span></summary>
     <div class="tablewrap"><table id="detail">
-      <thead id="detailHead"></thead>
+      <thead><tr><th>Shortcut</th><th>App</th><th class="n">Presses</th><th class="n">Share</th></tr></thead>
       <tbody></tbody>
     </table></div>
+    <button id="detailToggle" aria-controls="detail" aria-expanded="false" data-noexport hidden></button>
   </details>
 
   <footer id="foot"></footer>
@@ -309,7 +364,7 @@ footer code { color: var(--muted); }
     <div class="sheet-head">
       <span id="shareInfo">Generating…</span>
       <span class="sheet-actions">
-        <a id="shareDownload" class="btnlike" download hidden>Download PNG</a>
+        <a id="shareDownload" class="btnlike primary" download hidden>Download PNG</a>
         <button id="shareCopy" hidden>Copy to clipboard</button>
         <button id="shareClose">Close</button>
       </span>
@@ -376,9 +431,10 @@ const SINCE_OPTS = [["today", "Today"], ["2d", "48 hours"], ["7d", "7 days"], ["
 // with the same value, and "" would mean both "every combination" and "only the
 // bare ones". App names are never empty, so that filter keeps "" for its own.
 const ALL_MODS = "*";
+const DETAIL_LIMIT = 20;
 
 const state = {
-  app: "", mods: ALL_MODS, bucket: "day", since: "7d", paused: false,
+  app: "", mods: ALL_MODS, bucket: "day", since: "7d", paused: false, detailsExpanded: false,
   chart: { app: "bar", mod: "bar", hod: "bar", trend: "bar" },
 };
 
@@ -404,10 +460,10 @@ function fillSelect(sel, values, label, current, allValue = "") {
 
 function segment(node, options, current, onPick) {
   node.innerHTML = options.map(([v, t]) =>
-    `<button data-v="${v}" class="${v === current ? "on" : ""}">${t}</button>`).join("");
+    `<button data-v="${v}" aria-pressed="${v === current}">${t}</button>`).join("");
   node.onclick = e => {
     const v = e.target.dataset.v; if (!v) return;
-    [...node.children].forEach(c => c.classList.toggle("on", c.dataset.v === v));
+    for (const button of node.children) button.setAttribute("aria-pressed", button.dataset.v === v);
     onPick(v);
   };
 }
@@ -550,22 +606,22 @@ function render() {
   const rows = activeRows();
   const total = rows.reduce((s, r) => s + r.n, 0);
   const combos = new Set(rows.map(r => (r.mods || "") + "/" + r.key)).size;
-  const apps = new Set(rows.map(r => r.app)).size;
+  const appMap = new Map();
+  for (const r of rows) appMap.set(r.app, (appMap.get(r.app) || 0) + r.n);
   const periods = Math.max(1, Math.round(
     (DATA.meta.ts_to - DATA.meta.ts_from) / BUCKET_SECONDS[state.bucket]));
 
-  el("kpis").innerHTML = [
-    [fmt(total), "Modified presses"], [fmt(combos), "Unique shortcuts"],
-    [fmt(apps), "Apps used"], [fmt(Math.round(total / periods)), BUCKET_AVG[state.bucket]],
-  ].map(([v, k]) => `<div class="kpi"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
+  el("pressCount").textContent = fmt(total);
+  el("shortcutCount").textContent = fmt(combos);
+  el("appCount").textContent = fmt(appMap.size);
+  el("averageCount").textContent = fmt(Math.round(total / periods));
+  el("averageLabel").textContent = BUCKET_AVG[state.bucket];
 
   drawKeyboard(rows);
-  el("kbScope").textContent = state.app || "All";
+  el("kbScope").textContent = state.app || "All apps";
 
-  renderCombos(rows, total);
+  renderCombos(rows, total, appMap.size);
 
-  const appMap = new Map();
-  for (const r of rows) appMap.set(r.app, (appMap.get(r.app) || 0) + r.n);
   drawDist(el("appDist"), state.chart.app,
     [...appMap].sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label, n })));
 
@@ -590,16 +646,18 @@ function render() {
     (b, i, len) => (i % Math.ceil(len / 12) === 0 ? b.label.slice(5) : ""));
   el("trendScope").textContent = `By ${BUCKET_CN[state.bucket]}` + (state.app ? ` · ${state.app}` : "");
 
-  const cols = ["Shortcut", "App", "Presses", "Share"];
-  el("detailHead").innerHTML = `<tr>${cols.map(c =>
-    `<th${c === "Presses" || c === "Share" ? ' class="n"' : ""}>${c}</th>`).join("")}</tr>`;
-  const detail = [...rows].sort((a, b) => b.n - a.n).slice(0, 40);
+  const ranked = [...rows].sort((a, b) => b.n - a.n);
+  const detail = state.detailsExpanded ? ranked : ranked.slice(0, DETAIL_LIMIT);
   el("detail").querySelector("tbody").innerHTML = detail.length ? detail.map(r => `<tr>
       <td>${comboHTML(r.mods, r.key)}</td>
       <td class="app">${esc(r.app)}</td>
       <td class="n">${fmt(r.n)}</td>
       <td class="pct">${pct(r.n, total)}</td>
-    </tr>`).join("") : `<tr><td colspan="${cols.length}" class="empty">No data</td></tr>`;
+    </tr>`).join("") : '<tr><td colspan="4" class="empty">No data</td></tr>';
+  const toggle = el("detailToggle");
+  toggle.hidden = ranked.length <= DETAIL_LIMIT;
+  toggle.setAttribute("aria-expanded", state.detailsExpanded);
+  toggle.textContent = state.detailsExpanded ? `Show top ${DETAIL_LIMIT}` : `Show all ${fmt(ranked.length)}`;
 }
 
 // A global hotkey is consumed before any app sees it, so "which app was frontmost"
@@ -620,7 +678,7 @@ function meter(filled, cells, tip) {
   return `<span class="meter" data-tip="${esc(tip)}">${pips}</span>`;
 }
 
-function renderCombos(rows, total) {
+function renderCombos(rows, total, appCount) {
   const perCombo = new Map();
   for (const r of rows) {
     const k = (r.mods || "") + "/" + r.key;
@@ -629,8 +687,7 @@ function renderCombos(rows, total) {
     c.apps.set(r.app, (c.apps.get(r.app) || 0) + r.n);
     perCombo.set(k, c);
   }
-  const appTotal = Math.max(2, new Set(rows.map(r => r.app)).size);
-  const scale = Math.log2(appTotal);
+  const scale = Math.log2(Math.max(2, appCount));
   const switches = new Map();
   for (const sw of (DATA.switches || [])) {
     const k = (sw.mods || "") + "/" + sw.key;
@@ -678,8 +735,6 @@ function renderCombos(rows, total) {
              targets: sw ? sw.targets : 0, evidence, evidenceTip, verdict, cls };
   }).sort((a, b) => b.n - a.n).slice(0, 16);
 
-  el("comboNote").textContent = "Sorted by usage · App spread shows whether a shortcut is used in one app or many"
-    + " · Evidence shows whether the foreground app changed after a press";
   const mx = list.length ? list[0].n : 1;
   el("comboTable").querySelector("tbody").innerHTML = list.length ? list.map(r => `<tr>
       <td>${comboHTML(r.mods, r.key)}</td>
@@ -710,14 +765,12 @@ function refreshSelects() {
 
 function renderAll() {
   const m = DATA.meta;
-  el("sub").textContent = `Range ${m.since} · ${m.first_event || "—"} → ${m.last_event || "—"} · `
-    + `${fmt(m.total)} presses · ${fmt(m.combos)} shortcuts · ${fmt(m.apps)} apps`;
+  el("sub").textContent = `Range ${m.since} · ${m.first_event || "—"} → ${m.last_event || "—"}`;
   refreshSelects();
   render();
   el("foot").innerHTML = API
     ? `<span class="dot${state.paused ? " off" : ""}"></span>
-       <span>${state.paused ? "Paused" : `Refresh every ${POLL_MS / 1000}s`} · Updated ${
-         new Date().toLocaleTimeString()}</span>
+       <span>${state.paused ? "Paused" : `Refresh every ${POLL_MS / 1000}s`} · Updated <time id="updatedAt">${new Date().toLocaleTimeString()}</time></span>
        <button id="pause" data-noexport>${state.paused ? "Resume" : "Pause"}</button>`
     : `<span>Static snapshot · source <code>~/.local/share/keystats/keystats.db</code> ·
        Live dashboard: <code>keystats serve --open</code></span>`;
@@ -733,8 +786,9 @@ async function load(force) {
     if (!res.ok) throw new Error(await res.text());
     const next = await res.json();
     const sig = `${next.meta.total}|${next.meta.last_event}|${next.combos.length}`;
-    if (!force && sig === signature) {  // nothing new; just move the clock on
-      el("foot").querySelector("span:last-of-type") && renderAll();
+    const clock = el("updatedAt");
+    if (!force && sig === signature && clock) {
+      clock.textContent = new Date().toLocaleTimeString();
       return;
     }
     signature = sig;
@@ -804,13 +858,16 @@ function customPropertyNames() {
   return names;
 }
 
-async function renderShareImage(scale = 2) {
+async function renderShareImage() {
   const wrap = document.querySelector(".wrap");
   const width = Math.ceil(wrap.getBoundingClientRect().width);
   const height = Math.ceil(wrap.scrollHeight);
 
   const clone = wrap.cloneNode(true);
   clone.querySelectorAll("[data-noexport]").forEach(n => n.remove());
+  const filters = clone.querySelector(".controls");
+  filters.style.position = "static";
+  filters.classList.remove("is-stuck");
 
   // Inside the rasterised SVG the clone is not :root — the foreignObject's own
   // document root is — so neither the dark media query nor :root[data-theme]
@@ -823,6 +880,7 @@ async function renderShareImage(scale = 2) {
   }
   clone.style.background = getComputedStyle(document.body).backgroundColor;
   clone.style.color = rootStyle.getPropertyValue("--ink").trim();
+  clone.style.font = getComputedStyle(wrap).font;
   clone.style.padding = "24px";
   clone.style.boxSizing = "content-box";
 
@@ -841,12 +899,16 @@ async function renderShareImage(scale = 2) {
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   });
 
+  // Expanded details can span hundreds of rows. Keep long exports within a
+  // 16-megapixel canvas, capped at 16,384 pixels per side.
+  const imageWidth = width + pad, imageHeight = height + pad;
+  const scale = Math.min(2, 16384 / Math.max(imageWidth, imageHeight),
+    Math.sqrt(16777216 / (imageWidth * imageHeight)));
   const canvas = document.createElement("canvas");
-  canvas.width = (width + pad) * scale;
-  canvas.height = (height + pad) * scale;
+  canvas.width = Math.max(1, Math.floor(imageWidth * scale));
+  canvas.height = Math.max(1, Math.floor(imageHeight * scale));
   const ctx = canvas.getContext("2d");
-  ctx.scale(scale, scale);
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
   return { blob, width: canvas.width, height: canvas.height };
@@ -854,6 +916,7 @@ async function renderShareImage(scale = 2) {
 
 function initShare() {
   const sheet = el("shareSheet"), btn = el("share");
+  const label = btn.querySelector("span");
   let url = null;
 
   const close = () => {
@@ -866,8 +929,7 @@ function initShare() {
 
   btn.onclick = async () => {
     btn.disabled = true;
-    const label = btn.textContent;
-    btn.textContent = "Generating…";
+    label.textContent = "Generating…";
     el("shareImg").removeAttribute("src");
     el("shareDownload").hidden = true;
     el("shareCopy").hidden = true;
@@ -904,12 +966,18 @@ function initShare() {
       el("shareInfo").textContent = `Generation failed: ${err.message}`;
     } finally {
       btn.disabled = false;
-      btn.textContent = label;
+      label.textContent = "Share image";
     }
   };
 }
 
 function init() {
+  const filters = document.querySelector(".controls");
+  const updateStickyStyle = () => filters.classList.toggle("is-stuck", filters.getBoundingClientRect().top <= 0);
+  addEventListener("scroll", updateStickyStyle, { passive: true });
+  addEventListener("resize", updateStickyStyle);
+  updateStickyStyle();
+
   const dist = [["bar", "Bar"], ["pie", "Pie"]];
   const series = [["bar", "Bar"], ["line", "Line"]];
   segment(el("bucketSeg"), Object.entries(BUCKET_CN), state.bucket, v => { state.bucket = v; render(); });
@@ -923,17 +991,21 @@ function init() {
     fillSelect(el("fSince"), [], "", "");
     el("fSince").innerHTML = SINCE_OPTS.map(([v, t]) =>
       `<option value="${v}"${v === state.since ? " selected" : ""}>${t}</option>`).join("");
-    el("fSince").onchange = e => { state.since = e.target.value; load(true); };
+    el("fSince").onchange = e => { state.since = e.target.value; state.detailsExpanded = false; load(true); };
   }
 
-  el("fApp").onchange   = e => { state.app = e.target.value; refreshSelects(); render(); };
-  el("fMods").onchange  = e => { state.mods = e.target.value; render(); };
-  el("reset").onclick = () => {
-    state.app = "";
-    state.mods = ALL_MODS;
-    el("fApp").value = "";
-    el("fMods").value = ALL_MODS;
+  function applyFilters(app, mods) {
+    state.app = app;
+    state.mods = mods;
+    state.detailsExpanded = false;
     refreshSelects();
+    render();
+  }
+  el("fApp").onchange = e => applyFilters(e.target.value, state.mods);
+  el("fMods").onchange = e => applyFilters(state.app, e.target.value);
+  el("reset").onclick = () => applyFilters("", ALL_MODS);
+  el("detailToggle").onclick = () => {
+    state.detailsExpanded = !state.detailsExpanded;
     render();
   };
 
@@ -949,9 +1021,14 @@ function init() {
 }
 
 if (API || (DATA && DATA.combos && DATA.combos.length)) init();
-else document.querySelector(".wrap").innerHTML =
-  '<header><h1>Keystats</h1></header><div class="panel"><div class="empty">No data in this time range. '
-  + 'Let the collector run, then run <code>keystats report</code> or use <code>keystats serve</code> to view the live dashboard.</div></div>';
+else {
+  const wrap = document.querySelector(".wrap");
+  el("share").hidden = true;
+  wrap.replaceChildren(wrap.querySelector("header"));
+  wrap.insertAdjacentHTML("beforeend",
+    '<div class="panel"><div class="empty">No data in this time range. '
+    + 'Let the collector run, then run <code>keystats report</code> or use <code>keystats serve</code> to view the live dashboard.</div></div>');
+}
 </script>
 </body>
 </html>

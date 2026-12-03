@@ -1,4 +1,5 @@
 """Run with python3 -B -m unittest discover -s tests."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -74,22 +75,36 @@ class KeystatsTests(unittest.TestCase):
 
     def test_live_and_static_agree(self):
         self.seed()
+        # The dashboard groups builds with the same visible name into one app.
+        self.con.execute("INSERT INTO app VALUES (4, 'local.editor.beta', 'Editor')")
+        self.con.execute("INSERT INTO event VALUES (36005, 4, 'cmd', 0, 1, NULL)")
+        self.con.commit()
         with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
             httpd.db, httpd.verbose = str(self.db), False
+            httpd.template = TOOLS / "report.html"
             worker = threading.Thread(target=httpd.serve_forever, daemon=True)
             worker.start()
             try:
+                with urlopen(f"http://127.0.0.1:{httpd.server_port}/", timeout=5) as response:
+                    live_page = response.read().decode("utf-8")
                 with urlopen(f"http://127.0.0.1:{httpd.server_port}/api/stats?since=all", timeout=5) as response:
                     live = json.load(response)
             finally:
                 httpd.shutdown()
                 worker.join()
         snapshot = self.report()
+        logo = base64.b64encode((TOOLS / "keystats-logo.png").read_bytes()).decode("ascii")
+        for page in (live_page, self.output.read_text()):
+            self.assertTrue(f'src="data:image/png;base64,{logo}"' in page, "missing embedded logo")
         self.assertTrue(live["meta"]["live"])
         self.assertNotIn("live", snapshot["meta"])
         for key in ("combos", "timeline", "switches"):
             self.assertEqual(snapshot[key], live[key])
         self.assertEqual(snapshot["meta"]["total"], live["meta"]["total"])
+        for data in (live, snapshot):
+            self.assertEqual({r["app"] for r in data["combos"]}, {"Editor"})
+            self.assertEqual(data["meta"]["apps"], 1)
+            self.assertEqual(data["meta"]["total"], 19)
 
     def test_prune_preserves_targets_and_is_repeatable(self):
         self.seed()

@@ -1,6 +1,7 @@
 """Shortcut aggregates shared by the dashboard and the static report."""
 
 import argparse
+import base64
 from contextlib import closing, contextmanager
 import json
 from pathlib import Path
@@ -14,6 +15,17 @@ FROM = """
   JOIN app a ON a.id = e.app_id
   LEFT JOIN keyname k ON k.keycode = e.keycode
 """
+
+
+def read_template(path):
+    html = Path(path).read_text(encoding="utf-8")
+    logo = Path(__file__).with_name("keystats-logo.png")
+    src = f'src="{logo.name}"'
+    if src in html:
+        # Both offline reports and the SVG used to export PNGs need inline images.
+        encoded = base64.b64encode(logo.read_bytes()).decode("ascii")
+        html = html.replace(src, f'src="data:image/png;base64,{encoded}"')
+    return html
 
 
 @contextmanager
@@ -47,7 +59,7 @@ def report_data(con, since, ts_from, ts_to, *, app="", mods="", key=""):
     meta = rows(con, f"""
         SELECT coalesce(sum(e.n), 0) AS total,
                count(DISTINCT e.mods || '/' || e.keycode) AS combos,
-               count(DISTINCT a.id) AS apps,
+               count(DISTINCT a.name) AS apps,
                strftime('%Y-%m-%d %H:%M', min(e.ts), ?, ?) AS first_event,
                strftime('%Y-%m-%d %H:%M', max(e.ts), ?, ?) AS last_event
         {FROM} WHERE {where}""", (*LOCAL, *LOCAL, *params))[0]
@@ -81,7 +93,7 @@ def main():
     parser.add_argument("--key", default="")
     args = parser.parse_args()
 
-    template = args.template.read_text(encoding="utf-8")
+    template = read_template(args.template)
     marker = "/*__KEYSTATS_DATA__*/null"
     if marker not in template:
         parser.exit(1, "keystats: template lost its data marker\n")

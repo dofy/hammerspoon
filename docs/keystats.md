@@ -50,11 +50,13 @@ per-app and per-modifier split, each switchable between bars and a donut; a time
 histogram and a trend chart, each switchable between bars and a line and each carrying a
 labelled scale, because a chart read only through its tooltip says nothing once it becomes an
 image; and a combination × app detail table. Everything re-pivots client-side from the app and modifier
-selectors.
+selectors. The filters stay at the top as you scroll. Details initially shows the 20 most-used
+shortcut and app combinations in the current filters. Use the button below the table to show
+all matches or return to the top 20.
 
 **Share image** rasterises the page itself into a PNG — preview, download, or copy to the
 clipboard. It needs no library and works from `file://`: the page is cloned into an
-`<svg><foreignObject>` together with its own stylesheet and drawn onto a canvas at 2×, which
+`<svg><foreignObject>` together with its own stylesheet and drawn onto a canvas at up to 2×, which
 stays untainted only because the page loads no external image or font. Inside that SVG the clone
 is not `:root`, so neither the dark media query nor `:root[data-theme]` matches it and
 `body { color }` never applies either; the resolved custom properties and text colour are copied

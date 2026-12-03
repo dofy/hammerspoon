@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from report import open_report_db, report_data
+from report import open_report_db, read_template, report_data
 
 
 def exit_with_parent(interval: float = 2.0) -> None:
@@ -97,8 +97,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path in ("/", "/index.html"):
-            with open(self.server.template, encoding="utf-8") as fh:
-                page = fh.read()
+            page = read_template(self.server.template)
             page = page.replace("/*__KEYSTATS_API__*/null", '"/api/stats"')
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
 
